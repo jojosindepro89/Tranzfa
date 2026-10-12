@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/banking_models.dart';
 import 'core_banking_service.dart';
+import 'api_service.dart';
 
 enum AppThemePreference { system, dark, light }
 
@@ -169,7 +170,7 @@ class BankingService extends ChangeNotifier {
       code: 'NGN',
       name: 'Nigerian Naira',
       symbol: '₦',
-      flag: '',
+      flag: '🇳🇬',
       balance: 1240500.00,
       type: AccountType.fiat,
       accountNumber: '0123 4567 89',
@@ -180,7 +181,7 @@ class BankingService extends ChangeNotifier {
       code: 'USD',
       name: 'United States Dollar',
       symbol: '\$',
-      flag: '',
+      flag: '🇺🇸',
       balance: 48920.50,
       type: AccountType.fiat,
       accountNumber: '9876 5432 10',
@@ -191,7 +192,7 @@ class BankingService extends ChangeNotifier {
       code: 'EUR',
       name: 'Euro Vault',
       symbol: '€',
-      flag: '',
+      flag: '🇪🇺',
       balance: 12450.00,
       type: AccountType.fiat,
       accountNumber: 'DE89 3704 0044 0532 0130 00',
@@ -202,7 +203,7 @@ class BankingService extends ChangeNotifier {
       code: 'GBP',
       name: 'British Pound',
       symbol: '£',
-      flag: '',
+      flag: '🇬🇧',
       balance: 8350.25,
       type: AccountType.fiat,
       accountNumber: 'UK64 1234 5678 9012 34',
@@ -213,7 +214,7 @@ class BankingService extends ChangeNotifier {
       code: 'USDC',
       name: 'USD Coin Stablecoin',
       symbol: '\$',
-      flag: '',
+      flag: '💵',
       balance: 15420.80,
       type: AccountType.crypto,
       accountNumber: '0x71C...39A2',
@@ -235,7 +236,7 @@ class BankingService extends ChangeNotifier {
       code: 'USDe',
       name: 'Ethena USDe Synthetic USD',
       symbol: '\$',
-      flag: '',
+      flag: '🔹',
       balance: 4500.00,
       type: AccountType.crypto,
       accountNumber: '0x71C...39A2',
@@ -267,8 +268,8 @@ class BankingService extends ChangeNotifier {
       id: 'acc_sol',
       code: 'SOL',
       name: 'Solana Wallet',
-      symbol: '',
-      flag: '',
+      symbol: '◎',
+      flag: '◎',
       balance: 42.50,
       type: AccountType.crypto,
       accountNumber: '9x8K...22pL',
@@ -675,4 +676,276 @@ class BankingService extends ChangeNotifier {
     notifyListeners();
     return true;
   }
+
+  // ── TRANZFA PRIVATE SECTION & SHIELD SECURITY ──
+  bool _isPrivacyEnabled = false;
+  bool get isPrivacyEnabled => _isPrivacyEnabled;
+  bool get isTranzfaPrivacyEnabled => _isPrivacyEnabled;
+
+  void togglePrivacyMode([bool? forceState]) {
+    _isPrivacyEnabled = forceState ?? !_isPrivacyEnabled;
+    notifyListeners();
+  }
+
+  final TranzfaSecuritySettings _tranzfaSecurity = TranzfaSecuritySettings(
+    isAntiFraudShieldActive: true,
+    isShakeToHideActive: true,
+    isBiometricsForVaultRequired: true,
+    vaultPin: '1234',
+  );
+
+  TranzfaSecuritySettings get tranzfaSecurity => _tranzfaSecurity;
+
+  final List<TranzfaPrivateVaultItem> _tranzfaPrivateVaults = [
+    TranzfaPrivateVaultItem(
+      id: 'vault_01',
+      title: 'Confidential Reserve',
+      subtitle: 'OFF-THE-GRID EMERGENCY VAULT',
+      balance: 1540000.00,
+      currencySymbol: '₦',
+      category: 'Secret Vault',
+    ),
+    TranzfaPrivateVaultItem(
+      id: 'vault_02',
+      title: 'Offshore USD Nest',
+      subtitle: 'PRIVATE STABLECOIN SAVINGS',
+      balance: 12500.00,
+      currencySymbol: '\$',
+      category: 'Offshore',
+    ),
+    TranzfaPrivateVaultItem(
+      id: 'vault_03',
+      title: 'Discreet Gold Asset',
+      subtitle: 'PROTECTED WEALTH REFUGE',
+      balance: 450000.00,
+      currencySymbol: '₦',
+      category: 'Asset',
+    ),
+  ];
+
+  List<TranzfaPrivateVaultItem> get tranzfaPrivateVaults => _tranzfaPrivateVaults;
+
+  double get totalPrivateVaultBalanceNgn {
+    double total = 0.0;
+    for (var v in _tranzfaPrivateVaults) {
+      if (v.currencySymbol == '₦') {
+        total += v.balance;
+      } else if (v.currencySymbol == '\$') {
+        total += v.balance * 1600.0; // USD to NGN rate
+      }
+    }
+    return total;
+  }
+
+  void updateTranzfaSecuritySettings({
+    bool? isAntiFraudShieldActive,
+    bool? isShakeToHideActive,
+    bool? isBiometricsForVaultRequired,
+    String? vaultPin,
+  }) {
+    if (isAntiFraudShieldActive != null) _tranzfaSecurity.isAntiFraudShieldActive = isAntiFraudShieldActive;
+    if (isShakeToHideActive != null) _tranzfaSecurity.isShakeToHideActive = isShakeToHideActive;
+    if (isBiometricsForVaultRequired != null) _tranzfaSecurity.isBiometricsForVaultRequired = isBiometricsForVaultRequired;
+    if (vaultPin != null && vaultPin.length == 4) _tranzfaSecurity.vaultPin = vaultPin;
+    notifyListeners();
+  }
+
+
+  bool depositToPrivateVault(String vaultId, double amount) {
+    final accountIndex = _accounts.indexWhere((a) => a.code == 'NGN');
+    if (accountIndex == -1 || _accounts[accountIndex].balance < amount) return false;
+
+    final vaultIndex = _tranzfaPrivateVaults.indexWhere((v) => v.id == vaultId);
+    if (vaultIndex == -1) return false;
+
+    _accounts[accountIndex].balance -= amount;
+    _tranzfaPrivateVaults[vaultIndex].balance += amount;
+
+    notifyListeners();
+    return true;
+  }
+
+  bool withdrawFromPrivateVault(String vaultId, double amount) {
+    final vaultIndex = _tranzfaPrivateVaults.indexWhere((v) => v.id == vaultId);
+    if (vaultIndex == -1 || _tranzfaPrivateVaults[vaultIndex].balance < amount) return false;
+
+    final accountIndex = _accounts.indexWhere((a) => a.code == 'NGN');
+    if (accountIndex == -1) return false;
+
+    _tranzfaPrivateVaults[vaultIndex].balance -= amount;
+    _accounts[accountIndex].balance += amount;
+
+    notifyListeners();
+    return true;
+  }
+
+  // ── TRANZFA GLOBAL STATE & INTEGRATION ──
+  GlobalDashboardData _globalDashboard = GlobalDashboardData(
+    userId: 'usr_001',
+    accountHolderName: 'Sarah Okonjo',
+    status: 'ACTIVE',
+    totalUsdEquivalent: 77081.80,
+    availableBalanceUsd: 76081.80,
+    pendingBalanceUsd: 1000.00,
+    usdAccountBalance: 48920.50,
+    stablecoinBalanceTotal: 28161.30,
+    stablecoins: [
+      StablecoinBalanceItem(code: 'USDC', name: 'USD Coin', balance: 15420.80, symbol: '\$'),
+      StablecoinBalanceItem(code: 'USDT', name: 'Tether USD', balance: 8240.50, symbol: '\$'),
+      StablecoinBalanceItem(code: 'USDe', name: 'Ethena USDe', balance: 4500.00, symbol: '\$'),
+    ],
+    localEquivalent: LocalEquivalentItem(code: 'NGN', symbol: '₦', amount: 115044586.50, rate: 1492.50),
+  );
+
+  GlobalDashboardData get globalDashboard => _globalDashboard;
+
+  GlobalUsdAccountProfile _globalUsdAccount = GlobalUsdAccountProfile(
+    accountHolderName: 'Sarah Okonjo',
+    status: 'ACTIVE',
+    accountNumber: '49201938102',
+    routingNumber: '021000021',
+    bankName: 'Choice Bank & Trust (USA)',
+    swiftCode: 'CHUSUS33',
+    supportedRails: ['ACH', 'FEDWIRE', 'SWIFT', 'TRANZFA_DIRECT'],
+    depositInstructions: 'Use your unique Routing (021000021) and Account number for USD direct deposits from any US bank.',
+    receivingLimitDaily: 50000.00,
+    transactionLimitSingle: 25000.00,
+  );
+
+  GlobalUsdAccountProfile get globalUsdAccount => _globalUsdAccount;
+
+  final List<SupportedGlobalAsset> _globalAssets = [
+    SupportedGlobalAsset(code: 'USD', name: 'US Dollar Fiat', symbol: '\$', type: 'FIAT', isEnabled: true),
+    SupportedGlobalAsset(code: 'USDC', name: 'USD Coin Stablecoin', symbol: '\$', type: 'STABLECOIN', isEnabled: true),
+    SupportedGlobalAsset(code: 'USDT', name: 'Tether USD', symbol: '\$', type: 'STABLECOIN', isEnabled: true),
+    SupportedGlobalAsset(code: 'USDe', name: 'Ethena USDe Synthetic', symbol: '\$', type: 'STABLECOIN', isEnabled: true),
+    SupportedGlobalAsset(code: 'NGN', name: 'Nigerian Naira', symbol: '₦', type: 'FIAT', isEnabled: true),
+  ];
+
+  List<SupportedGlobalAsset> get globalAssets => _globalAssets;
+
+  final List<SupportedBlockchainNetwork> _globalNetworks = [
+    SupportedBlockchainNetwork(networkId: 'solana', name: 'Solana (SPL)', isEnabled: true, feeUsd: 0.10, warningMessage: 'Only send supported SPL tokens on Solana.'),
+    SupportedBlockchainNetwork(networkId: 'ethereum', name: 'Ethereum (ERC-20)', isEnabled: true, feeUsd: 2.50, warningMessage: 'Requires high gas fees. Ensure address is valid ERC-20.'),
+    SupportedBlockchainNetwork(networkId: 'polygon', name: 'Polygon PoS', isEnabled: true, feeUsd: 0.05, warningMessage: 'Fast & low cost Layer 2 network.'),
+    SupportedBlockchainNetwork(networkId: 'base', name: 'Base Layer 2', isEnabled: true, feeUsd: 0.05, warningMessage: 'Coinbase L2 network.'),
+  ];
+
+  List<SupportedBlockchainNetwork> get globalNetworks => _globalNetworks;
+
+  Future<void> refreshGlobalDashboard() async {
+    final res = await ApiService.fetchGlobalDashboard();
+    if (res['success'] == true && res['data'] != null) {
+      final d = res['data'];
+      final List<dynamic> rawCoins = d['stablecoins'] ?? [];
+      final localEq = d['localEquivalent'] ?? {};
+
+      _globalDashboard = GlobalDashboardData(
+        userId: d['userId'] ?? 'usr_001',
+        accountHolderName: d['accountHolderName'] ?? 'Sarah Okonjo',
+        status: d['status'] ?? 'ACTIVE',
+        totalUsdEquivalent: (d['totalUsdEquivalent'] as num?)?.toDouble() ?? _globalDashboard.totalUsdEquivalent,
+        availableBalanceUsd: (d['availableBalanceUsd'] as num?)?.toDouble() ?? _globalDashboard.availableBalanceUsd,
+        pendingBalanceUsd: (d['pendingBalanceUsd'] as num?)?.toDouble() ?? _globalDashboard.pendingBalanceUsd,
+        usdAccountBalance: (d['usdAccountBalance'] as num?)?.toDouble() ?? _globalDashboard.usdAccountBalance,
+        stablecoinBalanceTotal: (d['stablecoinBalanceTotal'] as num?)?.toDouble() ?? _globalDashboard.stablecoinBalanceTotal,
+        stablecoins: rawCoins.map((c) => StablecoinBalanceItem(
+          code: c['code'] ?? 'USDC',
+          name: c['name'] ?? 'USD Coin',
+          balance: (c['balance'] as num?)?.toDouble() ?? 0.0,
+          symbol: c['symbol'] ?? '\$',
+        )).toList(),
+        localEquivalent: LocalEquivalentItem(
+          code: localEq['code'] ?? 'NGN',
+          symbol: localEq['symbol'] ?? '₦',
+          amount: (localEq['amount'] as num?)?.toDouble() ?? 0.0,
+          rate: (localEq['rate'] as num?)?.toDouble() ?? 1492.50,
+        ),
+      );
+      notifyListeners();
+    }
+  }
+
+  Future<FxQuoteItem?> requestFxQuote({
+    required String sourceCurrency,
+    required String destinationCurrency,
+    required double amount,
+  }) async {
+    final res = await ApiService.requestFxQuote(
+      sourceCurrency: sourceCurrency,
+      destinationCurrency: destinationCurrency,
+      amount: amount,
+    );
+
+    if (res['success'] == true && res['quote'] != null) {
+      final q = res['quote'];
+      return FxQuoteItem(
+        quoteId: q['quoteId'],
+        sourceCurrency: q['sourceCurrency'],
+        destinationCurrency: q['destinationCurrency'],
+        sourceAmount: (q['sourceAmount'] as num).toDouble(),
+        destinationAmount: (q['destinationAmount'] as num).toDouble(),
+        exchangeRate: (q['exchangeRate'] as num).toDouble(),
+        fee: (q['fee'] as num).toDouble(),
+        spread: q['spread'] ?? '0.1%',
+        expiresAt: DateTime.tryParse(q['expiresAt'] ?? '') ?? DateTime.now().add(const Duration(seconds: 60)),
+        status: q['status'] ?? 'ACTIVE',
+      );
+    }
+    return null;
+  }
+
+  Future<bool> executeFxConversion(String quoteId) async {
+    final res = await ApiService.executeFxConversion(quoteId: quoteId);
+    if (res['success'] == true) {
+      await refreshGlobalDashboard();
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
+  Future<Map<String, dynamic>> executeGlobalTransfer({
+    required String recipientType,
+    required String recipient,
+    required double amount,
+    required String currency,
+    String network = 'solana',
+    Map<String, dynamic>? bankDetails,
+    String memo = '',
+  }) async {
+    final res = await ApiService.executeGlobalTransfer(
+      recipientType: recipientType,
+      recipient: recipient,
+      amount: amount,
+      currency: currency,
+      network: network,
+      bankDetails: bankDetails,
+      memo: memo,
+    );
+    if (res['success'] == true) {
+      await refreshGlobalDashboard();
+    }
+    return res;
+  }
+
+  Future<Map<String, dynamic>> executeStablecoinWithdrawal({
+    required String asset,
+    required String network,
+    required String walletAddress,
+    required double amount,
+  }) async {
+    final res = await ApiService.executeStablecoinWithdrawal(
+      asset: asset,
+      network: network,
+      walletAddress: walletAddress,
+      amount: amount,
+    );
+    if (res['success'] == true) {
+      await refreshGlobalDashboard();
+    }
+    return res;
+  }
 }
+
+

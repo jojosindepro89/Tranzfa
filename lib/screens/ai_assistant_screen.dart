@@ -16,6 +16,7 @@ class AiAssistantScreen extends StatefulWidget {
 
 class _AiAssistantScreenState extends State<AiAssistantScreen> {
   final TextEditingController _inputController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   bool _isLoading = false;
   final List<Map<String, dynamic>> _messages = [
     {
@@ -46,6 +47,18 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     },
   ];
 
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
   Future<void> _sendMessage(String text) async {
     if (text.trim().isEmpty || _isLoading) return;
     final userPrompt = text.trim();
@@ -57,6 +70,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       _inputController.clear();
       _isLoading = true;
     });
+    _scrollToBottom();
 
     final res = await ApiService.sendAiChatPrompt(message: userPrompt);
 
@@ -73,7 +87,78 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
           _messages.add(res['card']);
         }
       });
+      _scrollToBottom();
     }
+  }
+
+  void _showOpenAiKeyDialog() {
+    final keyController = TextEditingController(text: ApiService.openAiApiKey ?? '');
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: isDark ? const Color(0xFF09241B) : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Row(
+          children: [
+            Icon(Icons.key_rounded, color: Color(0xFFE5B800), size: 24),
+            SizedBox(width: 10),
+            Text('Connect OpenAI API', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Enter your OpenAI API Secret Key (e.g. sk-proj-...) to enable direct GPT responses inside Tranzfa AI:',
+              style: TextStyle(fontSize: 13, height: 1.4, color: isDark ? Colors.white70 : Colors.black87),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: keyController,
+              obscureText: true,
+              style: TextStyle(color: isDark ? Colors.white : Colors.black, fontSize: 13),
+              decoration: InputDecoration(
+                hintText: 'sk-proj-...',
+                hintStyle: const TextStyle(fontSize: 13, color: Colors.grey),
+                filled: true,
+                fillColor: isDark ? const Color(0xFF041710) : const Color(0xFFF0F4F2),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF00C88C),
+              foregroundColor: Colors.black,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+            onPressed: () {
+              final val = keyController.text.trim();
+              ApiService.openAiApiKey = val.isNotEmpty ? val : null;
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(val.isNotEmpty
+                      ? 'OpenAI API Key connected successfully!'
+                      : 'Cleared custom OpenAI API Key. Using default copilot engine.'),
+                  backgroundColor: const Color(0xFF025839),
+                ),
+              );
+            },
+            child: const Text('Save & Connect', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -124,16 +209,20 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
         ),
         actions: [
           IconButton(
+            icon: Icon(
+              Icons.key_rounded,
+              color: ApiService.openAiApiKey != null ? const Color(0xFFE5B800) : textColor,
+            ),
+            tooltip: 'Connect OpenAI Key',
+            onPressed: _showOpenAiKeyDialog,
+          ),
+          IconButton(
             icon: Icon(Icons.show_chart_rounded, color: textColor),
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const YieldScreen()),
               );
             },
-          ),
-          IconButton(
-            icon: Icon(Icons.more_vert_rounded, color: textColor),
-            onPressed: () {},
           ),
         ],
       ),
@@ -168,9 +257,40 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                 // CHAT FEED LIST
                 Expanded(
                   child: ListView.builder(
+                    controller: _scrollController,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    itemCount: _messages.length,
+                    itemCount: _messages.length + (_isLoading ? 1 : 0),
                     itemBuilder: (context, index) {
+                      if (index == _messages.length && _isLoading) {
+                        return Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 16),
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                            decoration: BoxDecoration(
+                              color: isDark ? const Color(0xFF082118) : Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: isDark ? const Color(0xFF103628) : const Color(0xFFE0E8E4)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF00C88C)),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  'Tranzfa AI is analyzing...',
+                                  style: TextStyle(color: subtextColor, fontSize: 13, fontStyle: FontStyle.italic),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }
+
                       final msg = _messages[index];
                       final isUser = msg['isUser'] == true;
 
@@ -247,9 +367,13 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   child: Row(
                     children: [
-                      _buildChip('Show subscriptions', () => _sendMessage('Show subscriptions'), isDark, textColor),
+                      _buildChip('Subscriptions audit', () => _sendMessage('Show subscriptions'), isDark, textColor),
                       const SizedBox(width: 8),
                       _buildChip('Monthly report', () => _sendMessage('Monthly report'), isDark, textColor),
+                      const SizedBox(width: 8),
+                      _buildChip('Account balance', () => _sendMessage('Show my balance'), isDark, textColor),
+                      const SizedBox(width: 8),
+                      _buildChip('Recent transactions', () => _sendMessage('Recent transactions'), isDark, textColor),
                       const SizedBox(width: 8),
                       _buildChip('Set budget', () => _sendMessage('Set budget'), isDark, textColor),
                     ],
@@ -479,9 +603,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
               ),
-              child: Row(
+              child: const Row(
                 mainAxisAlignment: MainAxisAlignment.center,
-                children: const [
+                children: [
                   Text('View Transactions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                   SizedBox(width: 6),
                   Icon(Icons.arrow_forward_rounded, size: 16),

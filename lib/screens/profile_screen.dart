@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:provider/provider.dart';
 import '../services/banking_service.dart';
+import '../widgets/tranzfa_account_details_modal.dart';
 import 'dashboard_screen.dart';
 import 'login_screen.dart';
 import 'cards_screen.dart';
@@ -10,6 +11,8 @@ import 'ai_assistant_screen.dart';
 import 'transaction_history_screen.dart';
 import 'kyc_overview_screen.dart';
 import 'personal_details_screen.dart';
+import 'tranzfa_private_vault_screen.dart';
+import 'tranzfa_global_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
 
@@ -23,6 +26,111 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   bool _biometricsEnabled = true;
   bool _notificationsEnabled = true;
+
+  void _showAccountDetailsModal() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const TranzfaAccountDetailsModal(),
+    );
+  }
+
+  void _showChangePinModal() {
+    final pinController = TextEditingController();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    const green = Color(0xFF00C88C);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return Container(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+            top: 20,
+            left: 20,
+            right: 20,
+          ),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF081C15) : Colors.white,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            border: const Border(top: BorderSide(color: green, width: 2)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'Change Transaction PIN',
+                style: TextStyle(
+                  color: isDark ? Colors.white : Colors.black,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Set a new 4-digit security PIN for transfers & vault',
+                style: TextStyle(color: isDark ? Colors.white54 : Colors.black54, fontSize: 12),
+              ),
+              const SizedBox(height: 18),
+              TextField(
+                controller: pinController,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                style: TextStyle(color: isDark ? Colors.white : Colors.black, fontSize: 20, fontWeight: FontWeight.bold),
+                decoration: InputDecoration(
+                  labelText: 'New 4-Digit PIN',
+                  filled: true,
+                  fillColor: isDark ? const Color(0xFF0F2C21) : const Color(0xFFF4F7F5),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: green,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+                  ),
+                  onPressed: () {
+                    final pin = pinController.text.trim();
+                    if (pin.length == 4) {
+                      Provider.of<BankingService>(context, listen: false).updateTranzfaSecuritySettings(vaultPin: pin);
+                      Navigator.pop(ctx);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Transaction PIN updated successfully!'),
+                          backgroundColor: green,
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('Update PIN', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 16)),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -124,7 +232,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                     _divider(divColor),
 
-                    _tile(Icons.account_balance_outlined, 'Bank Account Details', 'NUBAN: 0123456789', textColor, sub, green, () {}),
+                    _tile(
+                      Icons.account_balance_outlined,
+                      'Bank Account Details',
+                      'NUBAN: 0123456789 • Tranzfa Tag: ${bankService.userTag}',
+                      textColor,
+                      sub,
+                      green,
+                      _showAccountDetailsModal,
+                    ),
                     _divider(divColor),
                     _tile(
                       Icons.verified_user_outlined,
@@ -139,6 +255,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         );
                       },
                     ),
+
                   ]),
 
 
@@ -176,15 +293,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   const SizedBox(height: 24),
 
                   // SECURITY
-                  _sectionHeader('SECURITY', sub),
+                  _sectionHeader('SECURITY & PRIVACY', sub),
                   const SizedBox(height: 10),
                   _cardContainer(cardBg, divColor, [
+                    _tile(
+                      Icons.shield_outlined,
+                      'Tranzfa Private Section & Vault',
+                      'Anti-Fraud Protection & Secret Assets',
+                      textColor,
+                      sub,
+                      green,
+                      () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const TranzfaPrivateVaultScreen()),
+                        );
+                      },
+                    ),
+                    _divider(divColor),
                     _switchTile(Icons.fingerprint_rounded, 'Biometrics / Face ID', _biometricsEnabled, textColor, sub, green, (v) => setState(() => _biometricsEnabled = v)),
                     _divider(divColor),
                     _switchTile(Icons.notifications_outlined, 'Push Notifications', _notificationsEnabled, textColor, sub, green, (v) => setState(() => _notificationsEnabled = v)),
                     _divider(divColor),
-                    _tile(Icons.lock_outline_rounded, 'Change Transaction PIN', '••••', textColor, sub, green, () {}),
+                    _tile(Icons.lock_outline_rounded, 'Change Transaction PIN', '••••', textColor, sub, green, _showChangePinModal),
                   ]),
+
 
                   const SizedBox(height: 24),
 
@@ -310,8 +442,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const CardsScreen()))),
           _navItem(Iconsax.receipt_text, 'Bills', false, sub, green, () =>
             Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BillsScreen()))),
-          _navItem(Iconsax.chart_21, 'Insights', false, sub, green, () =>
-            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AiAssistantScreen()))),
           _navItem(Iconsax.user, 'Profile', true, sub, green, () {}),
         ],
       ),

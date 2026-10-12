@@ -4,6 +4,8 @@ import '../services/banking_service.dart';
 import 'dashboard_screen.dart';
 import 'ai_assistant_screen.dart';
 import 'profile_screen.dart';
+import 'notifications_screen.dart';
+
 
 class SavingsGoalItem {
   final String id;
@@ -248,7 +250,11 @@ class _SavingsGoalsScreenState extends State<SavingsGoalsScreen> {
             ),
             child: IconButton(
               icon: const Icon(Icons.notifications_active_rounded, color: Color(0xFFE5B800), size: 20),
-              onPressed: () {},
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+                );
+              },
             ),
           ),
         ],

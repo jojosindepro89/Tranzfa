@@ -278,11 +278,210 @@ class ApiService {
   }
 
   // ------------------------------------------------------------------
-  // 8. AI ASSISTANT API
+  // 8. TRANZFA GLOBAL USD & STABLECOIN API SUITE
+  // ------------------------------------------------------------------
+  static Future<Map<String, dynamic>> fetchGlobalDashboard() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/api/global/dashboard'),
+        headers: _getHeaders(),
+      ).timeout(const Duration(seconds: 6));
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body);
+      }
+    } catch (e) {
+      if (kDebugMode) print("ApiService fetchGlobalDashboard exception: $e");
+    }
+    return {};
+  }
+
+  static Future<Map<String, dynamic>> fetchGlobalUsdAccount() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/api/global/account'),
+        headers: _getHeaders(),
+      ).timeout(const Duration(seconds: 6));
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body);
+      }
+    } catch (e) {
+      if (kDebugMode) print("ApiService fetchGlobalUsdAccount exception: $e");
+    }
+    return {};
+  }
+
+  static Future<Map<String, dynamic>> fetchGlobalAssetsAndNetworks() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/api/global/assets'),
+        headers: _getHeaders(),
+      ).timeout(const Duration(seconds: 6));
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body);
+      }
+    } catch (e) {
+      if (kDebugMode) print("ApiService fetchGlobalAssetsAndNetworks exception: $e");
+    }
+    return {};
+  }
+
+  static Future<Map<String, dynamic>> requestFxQuote({
+    required String sourceCurrency,
+    required String destinationCurrency,
+    required double amount,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/api/global/quote'),
+        headers: _getHeaders(),
+        body: jsonEncode({
+          'sourceCurrency': sourceCurrency,
+          'destinationCurrency': destinationCurrency,
+          'amount': amount,
+        }),
+      ).timeout(const Duration(seconds: 6));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'success': false, 'message': 'Network exception: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> executeFxConversion({
+    required String quoteId,
+    String pin = '1234',
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/api/global/convert'),
+        headers: _getHeaders(),
+        body: jsonEncode({'quoteId': quoteId, 'pin': pin}),
+      ).timeout(const Duration(seconds: 6));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'success': false, 'message': 'Network exception during conversion: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> executeGlobalTransfer({
+    required String recipientType,
+    required String recipient,
+    required double amount,
+    required String currency,
+    String network = 'solana',
+    Map<String, dynamic>? bankDetails,
+    String memo = '',
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/api/global/transfer'),
+        headers: _getHeaders(),
+        body: jsonEncode({
+          'recipientType': recipientType,
+          'recipient': recipient,
+          'amount': amount,
+          'currency': currency,
+          'network': network,
+          'bankDetails': bankDetails,
+          'memo': memo,
+        }),
+      ).timeout(const Duration(seconds: 8));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'success': false, 'message': 'Network exception during international transfer: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> fetchDepositAddress({
+    required String asset,
+    required String network,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/api/global/deposit/address'),
+        headers: _getHeaders(),
+        body: jsonEncode({'asset': asset, 'network': network}),
+      ).timeout(const Duration(seconds: 6));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'success': false, 'message': 'Network exception: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> executeStablecoinWithdrawal({
+    required String asset,
+    required String network,
+    required String walletAddress,
+    required double amount,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/api/global/withdraw'),
+        headers: _getHeaders(),
+        body: jsonEncode({
+          'asset': asset,
+          'network': network,
+          'walletAddress': walletAddress,
+          'amount': amount,
+        }),
+      ).timeout(const Duration(seconds: 8));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'success': false, 'message': 'Network exception during withdrawal: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> executeCardSpendAuthorization({
+    required String merchantName,
+    required double amount,
+    String fundingAsset = 'USDC',
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/api/global/cards/spend'),
+        headers: _getHeaders(),
+        body: jsonEncode({
+          'merchantName': merchantName,
+          'amount': amount,
+          'fundingAsset': fundingAsset,
+        }),
+      ).timeout(const Duration(seconds: 6));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'success': false, 'message': 'Network exception: $e'};
+    }
+  }
+
+  static String? openAiApiKey;
+
+  // ------------------------------------------------------------------
+  // 9. AI ASSISTANT API
   // ------------------------------------------------------------------
   static Future<Map<String, dynamic>> sendAiChatPrompt({
     required String message,
+    String? apiKey,
   }) async {
+    try {
+      final keyToUse = apiKey ?? openAiApiKey;
+      final headers = _getHeaders();
+      if (keyToUse != null && keyToUse.isNotEmpty) {
+        headers['x-openai-key'] = keyToUse;
+      }
+
+      final response = await http.post(
+        Uri.parse('$baseUrl/api/v1/ai/chat'),
+        headers: headers,
+        body: jsonEncode({
+          'message': message,
+          if (keyToUse != null && keyToUse.isNotEmpty) 'apiKey': keyToUse,
+        }),
+      ).timeout(const Duration(seconds: 12));
+
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body);
+      }
+    } catch (e) {
+      if (kDebugMode) print("ApiService sendAiChatPrompt exception: $e");
+    }
     return {
       'success': true,
       'reply': "I've analyzed your financial query. Your account balance and financial health score are strong.",
@@ -291,6 +490,18 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> getAiInsights() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/api/v1/ai/insights'),
+        headers: _getHeaders(),
+      ).timeout(const Duration(seconds: 8));
+
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body);
+      }
+    } catch (e) {
+      if (kDebugMode) print("ApiService getAiInsights exception: $e");
+    }
     return {
       'success': true,
       'budgetHealthScore': 95,
@@ -300,3 +511,4 @@ class ApiService {
     };
   }
 }
+

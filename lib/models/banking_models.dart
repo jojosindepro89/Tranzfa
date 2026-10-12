@@ -152,4 +152,203 @@ class KycTierInfo {
   });
 }
 
+class TranzfaPrivateVaultItem {
+  final String id;
+  final String title;
+  final String subtitle;
+  double balance;
+  final String currencySymbol;
+  final String category;
+  final bool isHiddenFromPublic;
+
+  TranzfaPrivateVaultItem({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.balance,
+    required this.currencySymbol,
+    required this.category,
+    this.isHiddenFromPublic = true,
+  });
+}
+
+class TranzfaSecuritySettings {
+  bool isAntiFraudShieldActive;
+  bool isShakeToHideActive;
+  bool isBiometricsForVaultRequired;
+  String vaultPin;
+
+  TranzfaSecuritySettings({
+    this.isAntiFraudShieldActive = true,
+    this.isShakeToHideActive = true,
+    this.isBiometricsForVaultRequired = true,
+    this.vaultPin = '1234',
+  });
+}
+
+class GlobalDashboardData {
+  final String userId;
+  final String accountHolderName;
+  final String status;
+  final double totalUsdEquivalent;
+  final double availableBalanceUsd;
+  final double pendingBalanceUsd;
+  final double usdAccountBalance;
+  final double stablecoinBalanceTotal;
+  final List<StablecoinBalanceItem> stablecoins;
+  final LocalEquivalentItem localEquivalent;
+
+  GlobalDashboardData({
+    required this.userId,
+    required this.accountHolderName,
+    required this.status,
+    required this.totalUsdEquivalent,
+    required this.availableBalanceUsd,
+    required this.pendingBalanceUsd,
+    required this.usdAccountBalance,
+    required this.stablecoinBalanceTotal,
+    required this.stablecoins,
+    required this.localEquivalent,
+  });
+}
+
+class StablecoinBalanceItem {
+  final String code;
+  final String name;
+  final double balance;
+  final String symbol;
+
+  StablecoinBalanceItem({
+    required this.code,
+    required this.name,
+    required this.balance,
+    required this.symbol,
+  });
+}
+
+class LocalEquivalentItem {
+  final String code;
+  final String symbol;
+  final double amount;
+  final double rate;
+
+  LocalEquivalentItem({
+    required this.code,
+    required this.symbol,
+    required this.amount,
+    required this.rate,
+  });
+}
+
+class GlobalUsdAccountProfile {
+  final String accountHolderName;
+  final String status;
+  final String accountNumber;
+  final String routingNumber;
+  final String bankName;
+  final String swiftCode;
+  final List<String> supportedRails;
+  final String depositInstructions;
+  final double receivingLimitDaily;
+  final double transactionLimitSingle;
+
+  GlobalUsdAccountProfile({
+    required this.accountHolderName,
+    required this.status,
+    required this.accountNumber,
+    required this.routingNumber,
+    required this.bankName,
+    required this.swiftCode,
+    required this.supportedRails,
+    required this.depositInstructions,
+    required this.receivingLimitDaily,
+    required this.transactionLimitSingle,
+  });
+}
+
+class SupportedGlobalAsset {
+  final String code;
+  final String name;
+  final String symbol;
+  final String type; // 'FIAT' or 'STABLECOIN'
+  final bool isEnabled;
+
+  SupportedGlobalAsset({
+    required this.code,
+    required this.name,
+    required this.symbol,
+    required this.type,
+    required this.isEnabled,
+  });
+}
+
+class SupportedBlockchainNetwork {
+  final String networkId;
+  final String name;
+  final bool isEnabled;
+  final double feeUsd;
+  final String warningMessage;
+
+  SupportedBlockchainNetwork({
+    required this.networkId,
+    required this.name,
+    required this.isEnabled,
+    required this.feeUsd,
+    required this.warningMessage,
+  });
+}
+
+class FxQuoteItem {
+  final String quoteId;
+  final String sourceCurrency;
+  final String destinationCurrency;
+  final double sourceAmount;
+  final double destinationAmount;
+  final double exchangeRate;
+  final double fee;
+  final String spread;
+  final DateTime expiresAt;
+  final String status;
+
+  FxQuoteItem({
+    required this.quoteId,
+    required this.sourceCurrency,
+    required this.destinationCurrency,
+    required this.sourceAmount,
+    required this.destinationAmount,
+    required this.exchangeRate,
+    required this.fee,
+    required this.spread,
+    required this.expiresAt,
+    required this.status,
+  });
+}
+
+class GlobalRiskAlertItem {
+  final String id;
+  final String userId;
+  final String type;
+  final double amount;
+  final String currency;
+  final String recipient;
+  final String riskLevel; // 'LOW', 'MEDIUM', 'HIGH', 'REVIEW_REQUIRED'
+  final String status;
+  final String createdAt;
+
+  GlobalRiskAlertItem({
+    required this.id,
+    required this.userId,
+    required this.type,
+    required this.amount,
+    required this.currency,
+    required this.recipient,
+    required this.riskLevel,
+    required this.status,
+    required this.createdAt,
+  });
+}
+
+
+
+
 

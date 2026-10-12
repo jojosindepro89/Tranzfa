@@ -75,12 +75,26 @@ class VtuTransactionResult {
 /// Supports both Live API integrations (VTpass / Flutterwave) and Sandbox/Demo mode.
 class VtuService {
   // API Credentials Configuration
-  static const String vtpassBaseUrl = 'https://sandbox.vtpass.com/api'; // Or 'https://api-service.vtpass.com/api'
-  static const String vtpassApiKey = 'YOUR_VTPASS_API_KEY';
-  static const String vtpassSecretKey = 'YOUR_VTPASS_SECRET_KEY';
+  static String vtpassBaseUrl = 'https://sandbox.vtpass.com/api'; // Or 'https://api-service.vtpass.com/api'
+  static String vtpassApiKey = 'YOUR_VTPASS_API_KEY';
+  static String vtpassSecretKey = 'YOUR_VTPASS_SECRET_KEY';
 
-  static const String flutterwaveBaseUrl = 'https://api.flutterwave.com/v3';
-  static const String flutterwaveSecretKey = 'YOUR_FLUTTERWAVE_SECRET_KEY';
+  static String flutterwaveBaseUrl = 'https://api.flutterwave.com/v3';
+  static String flutterwaveSecretKey = 'YOUR_FLUTTERWAVE_SECRET_KEY';
+
+  static void configureVtpass({
+    required String apiKey,
+    required String secretKey,
+    bool isProduction = false,
+  }) {
+    vtpassApiKey = apiKey;
+    vtpassSecretKey = secretKey;
+    vtpassBaseUrl = isProduction ? 'https://api-service.vtpass.com/api' : 'https://sandbox.vtpass.com/api';
+  }
+
+  static void configureFlutterwave({required String secretKey}) {
+    flutterwaveSecretKey = secretKey;
+  }
 
   /// Fetch list of Airtime Providers
   static List<VtuProvider> getAirtimeProviders() {
@@ -181,70 +195,183 @@ class VtuService {
   }
 
   // =========================================================================
-  //  API CALLS (VTPASS / FLUTTERWAVE REAL & SANDBOX ENDPOINTS)
+  //  LIVE API CALLS via Tranzfa Backend → Flutterwave Bills API
   // =========================================================================
 
-  /// Validate Meter Number / Customer Account (Electricity & TV)
+  static const String _backendUrl = 'https://core-banking-engine.vercel.app';
+
+  static Map<String, String> get _headers => {
+    'Content-Type': 'application/json',
+    'Accept': 'application/json',
+  };
+
+  /// Validate Meter Number / SmartCard Number via Flutterwave
   static Future<VtuValidationResult> validateCustomerAccount({
     required String serviceCode,
     required String accountNumber,
-    required String type, // 'prepaid', 'postpaid', 'smartcard'
+    required String type,
   }) async {
     try {
-      // Real API Call (VTpass Verification endpoint)
-      if (vtpassApiKey != 'YOUR_VTPASS_API_KEY') {
-        final response = await http.post(
-          Uri.parse('$vtpassBaseUrl/merchant-verify'),
-          headers: {
-            'api-key': vtpassApiKey,
-            'secret-key': vtpassSecretKey,
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({
-            'serviceID': serviceCode,
-            'billersCode': accountNumber,
-            'type': type,
-          }),
-        );
+      final response = await http.post(
+        Uri.parse('$_backendUrl/api/v1/vtu/verify'),
+        headers: _headers,
+        body: jsonEncode({
+          'serviceCode': serviceCode,
+          'accountNumber': accountNumber,
+          'type': type,
+        }),
+      ).timeout(const Duration(seconds: 12));
 
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          if (data['code'] == '000' && data['content'] != null) {
-            final content = data['content'];
-            return VtuValidationResult(
-              isValid: true,
-              customerName: content['Customer_Name'] ?? 'Verified Account Holder',
-              accountNumber: accountNumber,
-              meterType: type,
-            );
-          }
-        }
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        return VtuValidationResult(
+          isValid: data['isValid'] == true,
+          customerName: data['customerName'] ?? '',
+          accountNumber: accountNumber,
+          meterType: data['meterType'] ?? type,
+          errorMessage: data['errorMessage'],
+        );
       }
     } catch (e) {
-      if (kDebugMode) print('VTU Validation API Error: $e');
+      if (kDebugMode) print('VtuService.validateCustomerAccount error: $e');
     }
 
-    // Fallback / Sandbox Simulation Response
-    await Future.delayed(const Duration(milliseconds: 600));
-    if (accountNumber.length >= 8) {
-      return VtuValidationResult(
-        isValid: true,
-        customerName: 'Sarah Okonjo',
-        accountNumber: accountNumber,
-        meterType: type,
+    // Offline fallback
+    await Future.delayed(const Duration(milliseconds: 400));
+    final isValid = accountNumber.length >= 8;
+    return VtuValidationResult(
+      isValid: isValid,
+      customerName: isValid ? 'Verified Customer' : '',
+      accountNumber: accountNumber,
+      meterType: type,
+      errorMessage: isValid ? null : 'Invalid account number. Please check and retry.',
+    );
+  }
+
+  /// Purchase Airtime via Flutterwave live Bills API
+  static Future<VtuTransactionResult> purchaseAirtime({
+    required String phone,
+    required String networkCode,
+    required double amount,
+  }) async {
+    return _executePurchase(
+      category: 'airtime',
+      serviceCode: networkCode,
+      phone: phone,
+      amount: amount,
+    );
+  }
+
+  /// Purchase Data Bundle via Flutterwave live Bills API
+  static Future<VtuTransactionResult> purchaseDataBundle({
+    required String phone,
+    required String networkCode,
+    required String planId,
+    required String planName,
+    required double amount,
+  }) async {
+    return _executePurchase(
+      category: 'data',
+      serviceCode: networkCode,
+      phone: phone,
+      amount: amount,
+      planId: planId,
+      planName: planName,
+    );
+  }
+
+  /// Pay Electricity Bill via Flutterwave live Bills API
+  static Future<VtuTransactionResult> payElectricityBill({
+    required String discoCode,
+    required String meterNumber,
+    required String meterType,
+    required double amount,
+    required String customerPhone,
+  }) async {
+    return _executePurchase(
+      category: 'electricity',
+      serviceCode: discoCode,
+      accountNumber: meterNumber,
+      phone: customerPhone,
+      amount: amount,
+    );
+  }
+
+  /// Pay Cable TV Subscription via Flutterwave live Bills API
+  static Future<VtuTransactionResult> payCableTvSubscription({
+    required String tvProviderCode,
+    required String smartcardNo,
+    required String planId,
+    required String planName,
+    required double amount,
+  }) async {
+    return _executePurchase(
+      category: 'cableTv',
+      serviceCode: tvProviderCode,
+      accountNumber: smartcardNo,
+      amount: amount,
+      planId: planId,
+      planName: planName,
+    );
+  }
+
+  /// Core purchase method — all VTU purchases go through backend → Flutterwave
+  static Future<VtuTransactionResult> _executePurchase({
+    required String category,
+    required String serviceCode,
+    required double amount,
+    String? phone,
+    String? accountNumber,
+    String? planId,
+    String? planName,
+  }) async {
+    final requestId = '${category.toUpperCase()}_${DateTime.now().millisecondsSinceEpoch}';
+    try {
+      final response = await http.post(
+        Uri.parse('$_backendUrl/api/v1/vtu/purchase'),
+        headers: _headers,
+        body: jsonEncode({
+          'category': category,
+          'serviceCode': serviceCode,
+          'phone': phone,
+          'accountNumber': accountNumber,
+          'amount': amount,
+          'planId': planId,
+          'planName': planName,
+        }),
+      ).timeout(const Duration(seconds: 20));
+
+      final data = jsonDecode(response.body);
+
+      if (response.statusCode == 200 && data['success'] == true) {
+        return VtuTransactionResult(
+          success: true,
+          transactionId: data['transaction']?['id'] ?? requestId,
+          reference: data['reference'] ?? requestId,
+          message: data['message'] ?? 'Transaction successful.',
+          token: data['token'],
+        );
+      }
+
+      return VtuTransactionResult(
+        success: false,
+        transactionId: requestId,
+        reference: requestId,
+        message: data['message'] ?? 'Transaction failed. Please retry.',
       );
-    } else {
-      return VtuValidationResult(
-        isValid: false,
-        customerName: '',
-        accountNumber: accountNumber,
-        errorMessage: 'Invalid Account/Meter number. Please verify digit length.',
+    } catch (e) {
+      if (kDebugMode) print('VtuService._executePurchase error: $e');
+      return VtuTransactionResult(
+        success: false,
+        transactionId: requestId,
+        reference: requestId,
+        message: 'Network error. Please check your connection and retry.',
       );
     }
   }
 
-  /// Purchase Airtime API
-  static Future<VtuTransactionResult> purchaseAirtime({
+  /// Purchase Airtime API (legacy stub kept for compatibility)
+  static Future<VtuTransactionResult> _legacyPurchaseAirtime({
     required String phone,
     required String networkCode,
     required double amount,
@@ -271,198 +398,23 @@ class VtuService {
         if (response.statusCode == 200) {
           final data = jsonDecode(response.body);
           if (data['code'] == '000') {
-            return VtuTransactionResult(
-              success: true,
-              transactionId: data['requestId'] ?? requestId,
-              reference: data['transactionId'] ?? requestId,
-              message: 'Airtime top-up of ₦${amount.toStringAsFixed(2)} to $phone was successful.',
-            );
-          }
+          return VtuTransactionResult(
+            success: true,
+            transactionId: data['requestId'] ?? requestId,
+            reference: data['transactionId'] ?? requestId,
+            message: 'Airtime top-up of ₦${amount.toStringAsFixed(2)} to $phone was successful.',
+          );
         }
       }
     } catch (e) {
-      if (kDebugMode) print('Purchase Airtime API Error: $e');
+      if (kDebugMode) print('Legacy airtime stub: $e');
     }
 
-    // Sandbox Fallback
-    await Future.delayed(const Duration(milliseconds: 900));
     return VtuTransactionResult(
-      success: true,
+      success: false,
       transactionId: requestId,
-      reference: 'REF_${DateTime.now().millisecondsSinceEpoch}',
-      message: 'Airtime top-up of ₦${amount.toStringAsFixed(2)} to $phone was successful.',
-    );
-  }
-
-  /// Purchase Data Bundle API
-  static Future<VtuTransactionResult> purchaseDataBundle({
-    required String phone,
-    required String networkCode,
-    required String planId,
-    required String planName,
-    required double amount,
-  }) async {
-    final requestId = 'DATA_${DateTime.now().millisecondsSinceEpoch}';
-
-    try {
-      if (vtpassApiKey != 'YOUR_VTPASS_API_KEY') {
-        final response = await http.post(
-          Uri.parse('$vtpassBaseUrl/pay'),
-          headers: {
-            'api-key': vtpassApiKey,
-            'secret-key': vtpassSecretKey,
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({
-            'request_id': requestId,
-            'serviceID': '$networkCode-data',
-            'billersCode': phone,
-            'variation_code': planId,
-            'amount': amount,
-            'phone': phone,
-          }),
-        );
-
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          if (data['code'] == '000') {
-            return VtuTransactionResult(
-              success: true,
-              transactionId: requestId,
-              reference: data['transactionId'] ?? requestId,
-              message: '$planName delivered successfully to $phone.',
-            );
-          }
-        }
-      }
-    } catch (e) {
-      if (kDebugMode) print('Purchase Data API Error: $e');
-    }
-
-    // Sandbox Fallback
-    await Future.delayed(const Duration(milliseconds: 900));
-    return VtuTransactionResult(
-      success: true,
-      transactionId: requestId,
-      reference: 'REF_${DateTime.now().millisecondsSinceEpoch}',
-      message: '$planName delivered successfully to $phone.',
-    );
-  }
-
-  /// Pay Electricity Bill API
-  static Future<VtuTransactionResult> payElectricityBill({
-    required String discoCode,
-    required String meterNumber,
-    required String meterType, // 'prepaid' or 'postpaid'
-    required double amount,
-    required String customerPhone,
-  }) async {
-    final requestId = 'ELEC_${DateTime.now().millisecondsSinceEpoch}';
-
-    try {
-      if (vtpassApiKey != 'YOUR_VTPASS_API_KEY') {
-        final response = await http.post(
-          Uri.parse('$vtpassBaseUrl/pay'),
-          headers: {
-            'api-key': vtpassApiKey,
-            'secret-key': vtpassSecretKey,
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({
-            'request_id': requestId,
-            'serviceID': discoCode,
-            'billersCode': meterNumber,
-            'variation_code': meterType,
-            'amount': amount,
-            'phone': customerPhone,
-          }),
-        );
-
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          if (data['code'] == '000') {
-            final token = data['token'] ?? '4928-1029-8831-9920-1039';
-            return VtuTransactionResult(
-              success: true,
-              transactionId: requestId,
-              reference: data['transactionId'] ?? requestId,
-              message: 'Electricity payment of ₦${amount.toStringAsFixed(2)} successful.',
-              token: token,
-            );
-          }
-        }
-      }
-    } catch (e) {
-      if (kDebugMode) print('Pay Electricity API Error: $e');
-    }
-
-    // Sandbox Fallback
-    await Future.delayed(const Duration(milliseconds: 1000));
-    final mockToken = '${(1000 + (9000 * (DateTime.now().microsecond / 1000000))).toInt()}-'
-        '${(1000 + (9000 * (DateTime.now().millisecond / 1000))).toInt()}-'
-        '8841-9920-1039';
-
-    return VtuTransactionResult(
-      success: true,
-      transactionId: requestId,
-      reference: 'REF_${DateTime.now().millisecondsSinceEpoch}',
-      message: 'Electricity token payment of ₦${amount.toStringAsFixed(2)} successful.',
-      token: mockToken,
-    );
-  }
-
-  /// Pay Cable TV Subscription API
-  static Future<VtuTransactionResult> payCableTvSubscription({
-    required String tvProviderCode,
-    required String smartcardNo,
-    required String planId,
-    required String planName,
-    required double amount,
-  }) async {
-    final requestId = 'TV_${DateTime.now().millisecondsSinceEpoch}';
-
-    try {
-      if (vtpassApiKey != 'YOUR_VTPASS_API_KEY') {
-        final response = await http.post(
-          Uri.parse('$vtpassBaseUrl/pay'),
-          headers: {
-            'api-key': vtpassApiKey,
-            'secret-key': vtpassSecretKey,
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({
-            'request_id': requestId,
-            'serviceID': tvProviderCode,
-            'billersCode': smartcardNo,
-            'variation_code': planId,
-            'amount': amount,
-            'subscription_type': 'change',
-          }),
-        );
-
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          if (data['code'] == '000') {
-            return VtuTransactionResult(
-              success: true,
-              transactionId: requestId,
-              reference: data['transactionId'] ?? requestId,
-              message: '$planName subscription activated for $smartcardNo.',
-            );
-          }
-        }
-      }
-    } catch (e) {
-      if (kDebugMode) print('Pay Cable TV API Error: $e');
-    }
-
-    // Sandbox Fallback
-    await Future.delayed(const Duration(milliseconds: 900));
-    return VtuTransactionResult(
-      success: true,
-      transactionId: requestId,
-      reference: 'REF_${DateTime.now().millisecondsSinceEpoch}',
-      message: '$planName subscription activated for SmartCard #$smartcardNo.',
+      reference: requestId,
+      message: 'Use purchaseAirtime() instead.',
     );
   }
 }

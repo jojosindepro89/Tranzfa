@@ -11,6 +11,7 @@ import 'profile_screen.dart';
 import 'bills_screen.dart';
 import 'ai_assistant_screen.dart';
 import 'transaction_history_screen.dart';
+import 'tranzfa_global_screen.dart';
 
 class CardsScreen extends StatefulWidget {
   const CardsScreen({super.key});
@@ -1201,11 +1202,10 @@ class _CardsScreenState extends State<CardsScreen> {
                   children: [
                     _buildNavItem(icon: Iconsax.home_2, activeIcon: Iconsax.home_2, label: 'Home', isActive: false, subtextColor: subtextColor,
                       onTap: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const DashboardScreen()))),
+
                     _buildNavItem(icon: Iconsax.card, activeIcon: Iconsax.card, label: 'Cards', isActive: true, subtextColor: subtextColor, onTap: () {}),
                     _buildNavItem(icon: Iconsax.receipt_text, activeIcon: Iconsax.receipt_text, label: 'Bills', isActive: false, subtextColor: subtextColor,
                       onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BillsScreen()))),
-                    _buildNavItem(icon: Iconsax.chart_21, activeIcon: Iconsax.chart_21, label: 'Insights', isActive: false, subtextColor: subtextColor,
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AiAssistantScreen()))),
                     _buildNavItem(icon: Iconsax.user, activeIcon: Iconsax.user, label: 'Profile', isActive: false, subtextColor: subtextColor,
                       onTap: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const ProfileScreen()))),
                   ],

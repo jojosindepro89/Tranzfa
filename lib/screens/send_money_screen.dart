@@ -8,15 +8,31 @@ import '../theme/app_theme.dart';
 import 'transaction_receipt_screen.dart';
 
 class SendMoneyScreen extends StatefulWidget {
-  const SendMoneyScreen({super.key});
+  final int initialTab;
+  final String? currencyCode;
+
+  const SendMoneyScreen({
+    super.key,
+    this.initialTab = 0,
+    this.currencyCode,
+  });
 
   @override
   State<SendMoneyScreen> createState() => _SendMoneyScreenState();
 }
 
 class _SendMoneyScreenState extends State<SendMoneyScreen> {
-  int _transferTab = 0; // 0: To Tranzfa User, 1: To Other Banks, 2: Crypto / Global
+  late int _transferTab;
   String _amountDigits = "150000";
+
+  @override
+  void initState() {
+    super.initState();
+    _transferTab = widget.initialTab;
+    if (widget.currencyCode != null && widget.currencyCode != 'NGN') {
+      _transferTab = 2; // Default to Crypto / Global / International Wire for USD, EUR, GBP, USDC, etc.
+    }
+  }
 
   // Tranzfa User Fields
   final TextEditingController _tranzfaUserInput = TextEditingController(text: "@sarah_okonjo");

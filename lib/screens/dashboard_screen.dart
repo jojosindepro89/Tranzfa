@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/banking_models.dart';
 import '../services/banking_service.dart';
 import '../widgets/vtu_modal.dart';
+import '../widgets/tranzfa_request_money_modal.dart';
 import '../services/vtu_service.dart';
 import 'cards_screen.dart';
 import 'bills_screen.dart';
@@ -11,9 +12,17 @@ import 'profile_screen.dart';
 import 'send_money_screen.dart';
 import 'transaction_history_screen.dart';
 import 'transaction_receipt_screen.dart';
-import 'savings_goals_screen.dart';
-import 'ai_assistant_screen.dart';
 import 'notifications_screen.dart';
+import 'tranzfa_private_vault_screen.dart';
+import 'yield_screen.dart';
+import 'ai_assistant_screen.dart';
+import 'tranzfa_global_screen.dart';
+import 'global_usd_account_screen.dart';
+import 'stablecoin_wallet_screen.dart';
+import '../widgets/tranzfa_account_details_modal.dart';
+import '../widgets/fx_swap_modal.dart';
+
+
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -21,6 +30,7 @@ class DashboardScreen extends StatefulWidget {
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
+
 
 class _DashboardScreenState extends State<DashboardScreen> {
   bool _isBalanceVisible = true;
@@ -47,6 +57,54 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  void _openSendMoneyForCurrency(CurrencyAccount acc) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SendMoneyScreen(
+          currencyCode: acc.code,
+          initialTab: acc.code == 'NGN' ? 0 : 2,
+        ),
+      ),
+    );
+  }
+
+  void _openDepositForCurrency(CurrencyAccount acc) {
+    if (acc.code == 'USD') {
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const GlobalUsdAccountScreen()),
+      );
+    } else if (acc.type == AccountType.crypto || acc.code == 'USDC' || acc.code == 'USDT' || acc.code == 'BTC' || acc.code == 'ETH' || acc.code == 'SOL') {
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => StablecoinWalletScreen(assetCode: acc.code)),
+      );
+    } else {
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (_) => const TranzfaAccountDetailsModal(),
+      );
+    }
+  }
+
+  void _openFxSwap() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const FxSwapModal(),
+    );
+  }
+
+  void _openRequestMoney() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const TranzfaRequestMoneyModal(),
+    );
+  }
+
   void _openVtu(VtuCategory cat) {
     showModalBottomSheet(
       context: context,
@@ -61,6 +119,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       MaterialPageRoute(builder: (_) => const AiAssistantScreen()),
     );
   }
+
 
   @override
   Widget build(BuildContext context) {
@@ -284,6 +343,75 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       }),
                     ],
 
+                    // ── MULTI-CURRENCY ACCOUNT SELECTOR BAR ──
+                    SizedBox(
+                      height: 42,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: bankService.accounts.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (context, index) {
+                          final acc = bankService.accounts[index];
+                          final isSelected = acc.code == activeAcc.code;
+                          return GestureDetector(
+                            onTap: () {
+                              bankService.setSelectedCurrency(acc.code);
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 200),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? green
+                                    : (isDark ? const Color(0xFF0E1C17) : const Color(0xFFE0EAE5)),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? green
+                                      : (isDark ? const Color(0xFF1E382E) : const Color(0xFFCBDCD5)),
+                                  width: 1.2,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (acc.flag.isNotEmpty) ...[
+                                    Text(acc.flag, style: const TextStyle(fontSize: 14)),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  Text(
+                                    acc.code,
+                                    style: TextStyle(
+                                      color: isSelected
+                                          ? Colors.black
+                                          : (isDark ? Colors.white : Colors.black),
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    _isBalanceVisible
+                                        ? '${acc.symbol}${_formatAmount(acc.balance)}'
+                                        : '••••',
+                                    style: TextStyle(
+                                      color: isSelected
+                                          ? Colors.black.withOpacity(0.8)
+                                          : (isDark ? const Color(0xFF7A9489) : Colors.grey[700]),
+                                      fontSize: 12,
+                                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+
+                    const SizedBox(height: 16),
+
                     // ── TOTAL BALANCE CARD ──
                     Container(
                       width: double.infinity,
@@ -312,9 +440,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text(
-                                'Total Balance',
-                                style: TextStyle(
+                              Text(
+                                '${activeAcc.name} Balance',
+                                style: const TextStyle(
                                   color: Color(0xFFB0C4BC),
                                   fontSize: 14,
                                   fontWeight: FontWeight.w500,
@@ -351,12 +479,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
                           const SizedBox(height: 24),
 
-                          // Top Up & Analytics Buttons
+                          // Transfer & Deposit Buttons tailored to activeAcc
                           Row(
                             children: [
                               Expanded(
                                 child: ElevatedButton(
-                                  onPressed: _openSendMoney,
+                                  onPressed: () => _openSendMoneyForCurrency(activeAcc),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: Colors.white,
                                     foregroundColor: const Color(0xFF043324),
@@ -368,14 +496,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   ),
                                   child: Row(
                                     mainAxisAlignment: MainAxisAlignment.center,
-                                    children: const [
-                                      Icon(Iconsax.add_circle, size: 18, color: Color(0xFF043324)),
-                                      SizedBox(width: 8),
+                                    children: [
+                                      const Icon(Iconsax.send_2, size: 18, color: Color(0xFF043324)),
+                                      const SizedBox(width: 8),
                                       Text(
-                                        'Top Up',
-                                        style: TextStyle(
+                                        'Transfer ${activeAcc.code}',
+                                        style: const TextStyle(
                                           fontWeight: FontWeight.bold,
-                                          fontSize: 15,
+                                          fontSize: 14,
                                         ),
                                       ),
                                     ],
@@ -385,7 +513,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               const SizedBox(width: 12),
                               Expanded(
                                 child: OutlinedButton(
-                                  onPressed: _openAiAnalysis,
+                                  onPressed: () => _openDepositForCurrency(activeAcc),
                                   style: OutlinedButton.styleFrom(
                                     side: const BorderSide(color: Color(0xFF1E5240), width: 1.5),
                                     backgroundColor: const Color(0xFF07241A).withOpacity(0.5),
@@ -396,15 +524,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   ),
                                   child: Row(
                                     mainAxisAlignment: MainAxisAlignment.center,
-                                    children: const [
-                                      Icon(Iconsax.chart_2, size: 18, color: Colors.white),
-                                      SizedBox(width: 8),
+                                    children: [
+                                      const Icon(Iconsax.import_1, size: 18, color: Colors.white),
+                                      const SizedBox(width: 8),
                                       Text(
-                                        'Analytics',
-                                        style: TextStyle(
+                                        'Deposit ${activeAcc.code}',
+                                        style: const TextStyle(
                                           color: Colors.white,
                                           fontWeight: FontWeight.bold,
-                                          fontSize: 15,
+                                          fontSize: 14,
                                         ),
                                       ),
                                     ],
@@ -417,25 +545,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                     ),
 
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 24),
 
-                    // ── QUICK ACTION ICONS ROW (Send, Request, Bills, Airtime) ──
+
+
+                    // ── QUICK ACTION ICONS ROW (Transfer, Deposit, Convert, Bills) ──
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
                         _buildQuickAction(
                           icon: Iconsax.send_2,
-                          label: 'Send',
+                          label: 'Send ${activeAcc.code}',
                           isDark: isDark,
                           subtextColor: subtextColor,
-                          onTap: _openSendMoney,
+                          onTap: () => _openSendMoneyForCurrency(activeAcc),
                         ),
                         _buildQuickAction(
-                          icon: Iconsax.document_text,
-                          label: 'Request',
+                          icon: Iconsax.import_1,
+                          label: 'Deposit',
                           isDark: isDark,
                           subtextColor: subtextColor,
-                          onTap: _openSendMoney,
+                          onTap: () => _openDepositForCurrency(activeAcc),
+                        ),
+                        _buildQuickAction(
+                          icon: Icons.swap_horiz_rounded,
+                          label: 'Convert',
+                          isDark: isDark,
+                          subtextColor: subtextColor,
+                          onTap: _openFxSwap,
                         ),
                         _buildQuickAction(
                           icon: Iconsax.receipt_text,
@@ -446,15 +583,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             MaterialPageRoute(builder: (_) => const BillsScreen()),
                           ),
                         ),
-                        _buildQuickAction(
-                          icon: Iconsax.mobile,
-                          label: 'Airtime',
-                          isDark: isDark,
-                          subtextColor: subtextColor,
-                          onTap: () => _openVtu(VtuCategory.airtime),
-                        ),
                       ],
                     ),
+
 
                     const SizedBox(height: 28),
 
@@ -705,6 +836,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       green: green,
                       onTap: () {},
                     ),
+
                     _buildNavItem(
                       icon: Iconsax.card,
                       label: 'Cards',

@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "outputDirectory": "build/web",
   "cleanUrls": true,
   "routes": [
     { "handle": "filesystem" },
