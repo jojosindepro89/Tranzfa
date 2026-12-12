@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../services/BankingService.dart';
 import '../services/ApiService.dart';
+import '../services/BiometricService.dart';
 import '../services/PushNotificationService.dart';
 import '../services/SecurityService.dart';
+import '../widgets/TranzfaKycDocumentPicker.dart';
 import '../widgets/TranzfaUi.dart';
 import 'DashboardScreen.dart';
 import 'SupportCenterScreen.dart';
@@ -19,9 +22,10 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
   int _currentStep = 1; // Phone verification, then account details.
 
   // STEP 1 State: Mobile Number
-  String _phoneNumber = "";
-  String _countryCode = "+234";
-  String _countryFlag = "🇳🇬";
+  final TextEditingController _phoneController = TextEditingController();
+  final String _countryCode = "+234";
+  final String _countryFlag = "🇳🇬";
+  String _verificationChannel = "SMS";
 
   // STEP 2 State: Personal Details
   final TextEditingController _fullNameController = TextEditingController();
@@ -29,6 +33,11 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _dobController = TextEditingController();
   final TextEditingController _bvnController = TextEditingController();
+  final TextEditingController _docNumberController = TextEditingController();
+  DateTime? _selectedDob;
+  String _selectedDocType = 'NONE';
+  TranzfaPickedKycDoc? _frontDoc;
+  TranzfaPickedKycDoc? _backDoc;
   bool _marketingOptIn = false;
   bool _pushOptIn = false;
   String? _verificationToken;
@@ -40,11 +49,13 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
 
   @override
   void dispose() {
+    _phoneController.dispose();
     _fullNameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     _dobController.dispose();
     _bvnController.dispose();
+    _docNumberController.dispose();
     super.dispose();
   }
 
@@ -56,49 +67,96 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
     }
   }
 
+  String get _normalizedPhoneDigits =>
+      _phoneController.text.replaceAll(RegExp(r'\D'), '');
+
   String get _e164Phone {
-    final nationalNumber = _phoneNumber.startsWith('0')
-        ? _phoneNumber.substring(1)
-        : _phoneNumber;
+    final digits = _normalizedPhoneDigits;
+    final nationalNumber = digits.startsWith('0')
+        ? digits.substring(1)
+        : digits;
     return '$_countryCode$nationalNumber';
   }
 
   Future<void> _verifyPhoneNumber() async {
-    if (_phoneNumber.length != 10 && _phoneNumber.length != 11) {
+    final digits = _normalizedPhoneDigits;
+    if (digits.length != 10 && digits.length != 11) {
       _showMessage('Enter a valid 10 or 11 digit Nigerian mobile number.');
       return;
     }
     setState(() => _isCapturing = true);
-    final sent = await ApiService.initiatePhoneRegistration(_e164Phone);
+    final sent = await ApiService.initiatePhoneRegistration(
+      _e164Phone,
+      channel: _verificationChannel,
+    );
     if (!mounted) return;
     setState(() => _isCapturing = false);
     if (sent['success'] != true) {
       _showMessage(sent['message']?.toString() ?? 'Could not send verification code.');
       return;
     }
-    final codeController = TextEditingController();
+    final channelLabel = switch (_verificationChannel) {
+      'WHATSAPP' => 'WhatsApp',
+      'VOICE' => 'Voice Call',
+      _ => 'SMS',
+    };
     final code = await showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Verify your phone'),
-        content: TextField(
-          controller: codeController,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          maxLength: 6,
-          decoration: const InputDecoration(labelText: '6 digit SMS code'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, codeController.text.trim()),
-            child: const Text('Verify'),
+      builder: (dialogContext) => TranzfaTextControllerScope(
+        builder: (_, codeController) => AlertDialog(
+          title: const Text('Verify your phone'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Enter the 6-digit code sent via $channelLabel to $_e164Phone.',
+                style: const TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('signupOtpDialogField'),
+                controller: codeController,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                onSubmitted: (val) => Navigator.pop(dialogContext, val.trim()),
+                decoration: InputDecoration(
+                  labelText: '6 digit $channelLabel code',
+                ),
+              ),
+            ],
           ),
-        ],
+          actions: [
+            TextButton(
+              onPressed: () async {
+                final resend = await ApiService.resendOtp(
+                  identifier: _e164Phone,
+                  purpose: 'REGISTRATION',
+                  channel: _verificationChannel,
+                );
+                if (!mounted) return;
+                _showMessage(
+                  resend['message']?.toString() ??
+                      'Verification code resent via $channelLabel.',
+                );
+              },
+              child: const Text('Resend'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, codeController.text.trim()),
+              child: const Text('Verify'),
+            ),
+          ],
+        ),
       ),
     );
-    codeController.dispose();
     if (!mounted || code == null) return;
     if (!RegExp(r'^\d{6}$').hasMatch(code)) {
       _showMessage('Enter the 6 digit code sent to your phone.');
@@ -113,14 +171,15 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
     setState(() => _isCapturing = true);
     final result = await ApiService.verifyRegistrationOtp(phone: _e164Phone, otp: code);
     if (!mounted) return;
-    setState(() => _isCapturing = false);
     if (result['success'] == true) {
       _otpRateLimiter.recordSuccess();
       setState(() {
+        _isCapturing = false;
         _verificationToken = result['verificationToken']?.toString();
         _currentStep = 2;
       });
     } else {
+      setState(() => _isCapturing = false);
       _otpRateLimiter.recordFailure();
       _showMessage(result['message']?.toString() ?? 'Phone verification failed.');
     }
@@ -162,14 +221,27 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
     final dob = _parseDateOfBirth(_dobController.text.trim());
     if (_dobController.text.trim().isNotEmpty && dob == null) {
       setState(() => _isCapturing = false);
-      _showMessage('Date of birth must be entered as DD/MM/YYYY.');
+      _showMessage('Select a valid date of birth from the calendar.');
       return;
     }
     final bvn = _bvnController.text.trim();
-    if (bvn.isNotEmpty && !RegExp(r'^\d{11}$').hasMatch(bvn)) {
+    if (!RegExp(r'^\d{11}$').hasMatch(bvn)) {
       setState(() => _isCapturing = false);
-      _showMessage('BVN/NIN must contain 11 digits.');
+      _showMessage('Your 11-digit BVN is required to create a Nigerian digital bank account.');
       return;
+    }
+    final docNumber = _docNumberController.text.trim();
+    if (_selectedDocType != 'NONE') {
+      if (docNumber.length < 5) {
+        setState(() => _isCapturing = false);
+        _showMessage('Enter your ID document number or choose "Add Later".');
+        return;
+      }
+      if (_frontDoc == null) {
+        setState(() => _isCapturing = false);
+        _showMessage('Upload the front copy of your selected ID document.');
+        return;
+      }
     }
 
     final res = await ApiService.createPersonalAccount(
@@ -180,7 +252,11 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
       password: password,
       verificationToken: _verificationToken!,
       dateOfBirth: dob,
-      bvnOrNin: bvn.isEmpty ? null : bvn,
+      bvnOrNin: bvn,
+      documentType: _selectedDocType == 'NONE' ? null : _selectedDocType,
+      documentNumber: _selectedDocType == 'NONE' ? null : docNumber,
+      documentUrl: _selectedDocType == 'NONE' ? null : _frontDoc?.dataUri,
+      documentBackUrl: _selectedDocType == 'NONE' ? null : _backDoc?.dataUri,
       marketingOptIn: _marketingOptIn,
     );
 
@@ -188,10 +264,24 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
 
     if (res['success'] == true) {
       final bankService = Provider.of<BankingService>(context, listen: false);
-      bankService.login(_fullNameController.text.trim(), email);
+      final fullName = _fullNameController.text.trim();
+      bankService.login(fullName, email);
       final profile = await ApiService.fetchCurrentProfile();
       if (!mounted) return;
       if (profile != null) bankService.applyServerProfile(profile);
+      final canBio = await BiometricService.canAuthenticate();
+      await bankService.rememberAuthenticatedAccount(
+        identifier: email,
+        fullName: fullName,
+        password: password,
+        biometricsEnabled: canBio || bankService.biometricsEnabled,
+        isPinSet: (profile?['isPinSet'] ?? profile?['pinSet']) == true,
+      );
+      if (canBio && ApiService.hasLiveSession) {
+        await ApiService.registerDevicePasskey();
+      }
+      TextInput.finishAutofillContext();
+      if (!mounted) return;
       ApiService.listenForPushTokenRefreshes();
       if (_pushOptIn && await PushNotificationService.requestPermission()) {
         final token = await PushNotificationService.getToken();
@@ -218,34 +308,50 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
 
   String? _parseDateOfBirth(String value) {
     if (value.isEmpty) return null;
+    final isoMatch = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(value);
+    if (isoMatch != null) {
+      return DateTime.tryParse(value) == null ? null : value;
+    }
     final match = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch(value);
     if (match == null) return null;
     final isoDate = '${match[3]}-${match[2]}-${match[1]}';
     return DateTime.tryParse(isoDate) == null ? null : isoDate;
   }
 
-  // Keypad Tap Handler for Step 1
-  void _onKeyPress(String key) {
-    if (key == 'backspace') {
-      if (_phoneNumber.isNotEmpty) {
-        setState(() {
-          _phoneNumber = _phoneNumber.substring(0, _phoneNumber.length - 1);
-        });
-      }
-    } else {
-      if (_phoneNumber.length < 11) {
-        setState(() {
-          _phoneNumber += key;
-        });
-      }
+  Future<void> _pickDateOfBirth() async {
+    final now = DateTime.now();
+    final latestEligible = DateTime(now.year - 16, now.month, now.day);
+    final initialDate = _selectedDob ?? DateTime(now.year - 25, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initialDate.isAfter(latestEligible) ? latestEligible : initialDate,
+      firstDate: DateTime(1920, 1, 1),
+      lastDate: latestEligible,
+      helpText: 'Select date of birth',
+    );
+    if (picked != null && mounted) {
+      final iso =
+          '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+      setState(() {
+        _selectedDob = picked;
+        _dobController.text = iso;
+      });
     }
   }
 
-  String _formatPhoneNumber(String digits) {
-    if (digits.isEmpty) return '080 0000 0000';
-    if (digits.length <= 3) return digits;
-    if (digits.length <= 7) return '${digits.substring(0, 3)} ${digits.substring(3)}';
-    return '${digits.substring(0, 3)} ${digits.substring(3, digits.length > 7 ? 7 : digits.length)} ${digits.substring(7)}';
+  Future<void> _pickSignupKycDocument({required bool isFront}) async {
+    final doc = await TranzfaKycDocumentPicker.showPickerSheet(
+      context,
+      title: isFront ? 'Upload ID front copy' : 'Upload ID back copy',
+    );
+    if (doc == null || !mounted) return;
+    setState(() {
+      if (isFront) {
+        _frontDoc = doc;
+      } else {
+        _backDoc = doc;
+      }
+    });
   }
 
   @override
@@ -551,31 +657,46 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
                               color: t.border,
                             ),
                             Expanded(
-                              child: Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      _formatPhoneNumber(_phoneNumber),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontFamily: 'Inter',
-                                        color: _phoneNumber.isEmpty
-                                            ? t.textMuted.withValues(alpha: 0.65)
-                                            : t.textPrimary,
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: 0.5,
-                                      ),
-                                    ),
-                                  ),
-                                  Container(
-                                    width: 2,
-                                    height: 20,
-                                    margin: const EdgeInsets.only(left: 4),
-                                    color: t.jade,
-                                  ),
+                              child: TextField(
+                                key: const Key('signupPhoneField'),
+                                controller: _phoneController,
+                                keyboardType: TextInputType.phone,
+                                textInputAction: TextInputAction.done,
+                                autofillHints: const [AutofillHints.telephoneNumberNational],
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                  LengthLimitingTextInputFormatter(11),
                                 ],
+                                onChanged: (_) => setState(() {}),
+                                onSubmitted: (_) {
+                                  if (_normalizedPhoneDigits.length >= 10 &&
+                                      !_isCapturing) {
+                                    _nextStep();
+                                  }
+                                },
+                                style: TextStyle(
+                                  fontFamily: 'Inter',
+                                  color: t.textPrimary,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.5,
+                                ),
+                                decoration: InputDecoration(
+                                  filled: false,
+                                  isDense: true,
+                                  hintText: '080 0000 0000',
+                                  hintStyle: TextStyle(
+                                    fontFamily: 'Inter',
+                                    color: t.textMuted.withValues(alpha: 0.65),
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 0.5,
+                                  ),
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                                ),
                               ),
                             ),
                           ],
@@ -583,9 +704,56 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _verificationChannelChip(
+                          t: t,
+                          key: const Key('signupChannelSmsBtn'),
+                          icon: Icons.sms_outlined,
+                          label: 'SMS',
+                          selected: _verificationChannel == 'SMS',
+                          onTap: () =>
+                              setState(() => _verificationChannel = 'SMS'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _verificationChannelChip(
+                          t: t,
+                          key: const Key('signupChannelWhatsappBtn'),
+                          icon: Icons.chat_bubble_outline,
+                          label: 'WhatsApp',
+                          selected: _verificationChannel == 'WHATSAPP',
+                          onTap: () =>
+                              setState(() => _verificationChannel = 'WHATSAPP'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _verificationChannelChip(
+                          t: t,
+                          key: const Key('signupChannelVoiceBtn'),
+                          icon: Icons.phone_in_talk_outlined,
+                          label: 'Voice',
+                          selected: _verificationChannel == 'VOICE',
+                          onTap: () =>
+                              setState(() => _verificationChannel = 'VOICE'),
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 10),
                   Text(
-                    'We will send a 6-digit code to verify this number.',
+                    switch (_verificationChannel) {
+                      'WHATSAPP' =>
+                        'We will send a 6-digit verification code to your WhatsApp.',
+                      'VOICE' =>
+                        'We will call your phone and speak your 6-digit verification code.',
+                      _ =>
+                        'We will send a 6-digit code via SMS to verify this number.',
+                    },
                     style: TextStyle(
                       fontFamily: 'Inter',
                       color: t.textMuted,
@@ -598,34 +766,14 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
           ),
 
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20.0),
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
             child: TranzfaPrimaryButton(
               label: 'Continue',
               trailingArrow: true,
               isLoading: _isCapturing,
-              onPressed: _phoneNumber.length >= 10 && !_isCapturing
+              onPressed: _normalizedPhoneDigits.length >= 10 && !_isCapturing
                   ? _nextStep
                   : null,
-            ),
-          ),
-
-          const SizedBox(height: 14),
-
-          Container(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
-            decoration: t.cardDecoration(radius: 24).copyWith(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-            ),
-            child: Column(
-              children: [
-                _buildKeypadRow(['1', '2', '3']),
-                const SizedBox(height: 10),
-                _buildKeypadRow(['4', '5', '6']),
-                const SizedBox(height: 10),
-                _buildKeypadRow(['7', '8', '9']),
-                const SizedBox(height: 10),
-                _buildKeypadRow(['', '0', 'backspace']),
-              ],
             ),
           ),
         ],
@@ -633,35 +781,55 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
     );
   }
 
-  Widget _buildKeypadRow(List<String> keys) {
-    final t = TranzfaTokens.of(context);
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
-      children: keys.map((key) {
-        if (key.isEmpty) {
-          return const SizedBox(width: 76, height: 44);
-        }
-        return InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => _onKeyPress(key),
-          child: Container(
-            width: 76,
-            height: 44,
-            alignment: Alignment.center,
-            child: key == 'backspace'
-                ? Icon(Icons.backspace_outlined, color: t.textMuted, size: 20)
-                : Text(
-                    key,
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      color: t.textPrimary,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+  Widget _verificationChannelChip({
+    required TranzfaTokens t,
+    required Key key,
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: key,
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected
+              ? t.jade.withValues(alpha: 0.12)
+              : t.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? t.jade : t.border,
+            width: selected ? 1.4 : 1,
           ),
-        );
-      }).toList(),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: selected ? t.jade : t.textMuted,
+            ),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 12,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? t.textPrimary : t.textMuted,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -715,7 +883,7 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Dial *565*0# on your registered SIM anytime to retrieve your 11-digit BVN for higher Tier limits.',
+                      'Dial *565*0# on your registered SIM anytime to retrieve your compulsory 11-digit BVN (required by CBN for Nigerian digital bank accounts).',
                       style: TextStyle(
                         fontFamily: 'Inter',
                         color: t.textPrimary,
@@ -757,16 +925,25 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
             const SizedBox(height: 12),
             _buildInputField(
               label: 'Date of birth',
+              fieldKey: const Key('signupDobField'),
               controller: _dobController,
-              hintText: 'DD/MM/YYYY (optional)',
+              hintText: 'Tap to select date (YYYY-MM-DD)',
               icon: Icons.calendar_today_outlined,
+              readOnly: true,
+              onTap: _pickDateOfBirth,
             ),
             const SizedBox(height: 12),
             _buildInputField(
-              label: 'BVN or NIN (Optional)',
+              label: 'Bank Verification Number (BVN) *',
+              fieldKey: const Key('signupBvnField'),
               controller: _bvnController,
-              hintText: '11-digit verification number',
+              hintText: 'Compulsory 11-digit BVN',
               obscureText: _isBvnObscured,
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(11),
+              ],
               suffixIcon: IconButton(
                 icon: TranzfaSvgIcon(
                   'eye',
@@ -778,6 +955,8 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
                 },
               ),
             ),
+            const SizedBox(height: 12),
+            _buildKycDocumentUploadCard(t),
             const SizedBox(height: 16),
             TranzfaSurfaceCard(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -837,12 +1016,204 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
     );
   }
 
+  Widget _buildKycDocumentUploadCard(TranzfaTokens t) {
+    const docTypes = <Map<String, String>>[
+      {'code': 'NONE', 'label': 'Add Later'},
+      {'code': 'NATIONAL_ID', 'label': 'NIN Slip / Card'},
+      {'code': 'DRIVERS_LICENSE', 'label': "Driver's License"},
+      {'code': 'PASSPORT', 'label': 'Intl. Passport'},
+      {'code': 'VOTERS_CARD', 'label': "Voter's Card"},
+    ];
+    return TranzfaSurfaceCard(
+      padding: const EdgeInsets.fromLTRB(15, 13, 15, 13),
+      radius: 14,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.badge_outlined, size: 16, color: t.jade),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Nigerian KYC ID Document (CBS Ready)',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    color: t.textPrimary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Upload now or from Account Upgrades so full verification is ready when CBS goes live.',
+            style: TextStyle(
+              fontFamily: 'Inter',
+              color: t.textMuted,
+              fontSize: 11,
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: docTypes.map((doc) {
+              final code = doc['code']!;
+              final selected = _selectedDocType == code;
+              return ChoiceChip(
+                key: Key('signupDocChip_$code'),
+                label: Text(doc['label']!),
+                selected: selected,
+                onSelected: (val) {
+                  if (val) setState(() => _selectedDocType = code);
+                },
+                selectedColor: t.jade.withValues(alpha: 0.16),
+                backgroundColor: t.surface,
+                labelStyle: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? t.textPrimary : t.textMuted,
+                ),
+                side: BorderSide(color: selected ? t.jade : t.border),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              );
+            }).toList(),
+          ),
+          if (_selectedDocType != 'NONE') ...[
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('signupDocNumberField'),
+              controller: _docNumberController,
+              style: TextStyle(
+                fontFamily: 'Inter',
+                color: t.textPrimary,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: t.surface,
+                isDense: true,
+                hintText: 'Enter ID / Passport / License number',
+                hintStyle: TextStyle(
+                  fontFamily: 'Inter',
+                  color: t.textMuted.withValues(alpha: 0.7),
+                  fontSize: 13.5,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: t.border),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: t.border),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: t.jade),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const Key('signupDocFrontBtn'),
+                    onPressed: () => _pickSignupKycDocument(isFront: true),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(
+                        color: _frontDoc != null ? t.jade : t.border,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    icon: Icon(
+                      _frontDoc != null
+                          ? Icons.check_circle_outline
+                          : Icons.upload_file_outlined,
+                      size: 16,
+                      color: _frontDoc != null ? t.jade : t.textPrimary,
+                    ),
+                    label: Text(
+                      _frontDoc != null ? _frontDoc!.name : 'Upload Front *',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12,
+                        color: _frontDoc != null ? t.jade : t.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const Key('signupDocBackBtn'),
+                    onPressed: () => _pickSignupKycDocument(isFront: false),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(
+                        color: _backDoc != null ? t.jade : t.border,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    icon: Icon(
+                      _backDoc != null
+                          ? Icons.check_circle_outline
+                          : Icons.upload_file_outlined,
+                      size: 16,
+                      color: _backDoc != null ? t.jade : t.textPrimary,
+                    ),
+                    label: Text(
+                      _backDoc != null ? _backDoc!.name : 'Upload Back',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12,
+                        color: _backDoc != null ? t.jade : t.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildInputField({
     required String label,
+    Key? fieldKey,
     required TextEditingController controller,
     required String hintText,
     IconData? icon,
     bool obscureText = false,
+    bool readOnly = false,
+    VoidCallback? onTap,
+    TextInputType? keyboardType,
+    List<TextInputFormatter>? inputFormatters,
     Widget? suffixIcon,
   }) {
     final t = TranzfaTokens.of(context);
@@ -858,8 +1229,13 @@ class _SignupFlowScreenState extends State<SignupFlowScreen> {
           ),
           const SizedBox(height: 4),
           TextField(
+            key: fieldKey,
             controller: controller,
             obscureText: obscureText,
+            readOnly: readOnly,
+            onTap: onTap,
+            keyboardType: keyboardType,
+            inputFormatters: inputFormatters,
             style: TextStyle(fontFamily: 'Inter', color: t.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w500),
             decoration: InputDecoration(
               filled: false,

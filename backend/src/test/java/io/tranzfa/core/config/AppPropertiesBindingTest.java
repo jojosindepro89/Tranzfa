@@ -90,6 +90,8 @@ class AppPropertiesBindingTest {
         assertThat(cbnComplianceProperties.tier2MaxBalanceNgn()).isEqualTo(500000.0);
         assertThat(smsProperties.provider()).isEqualTo("termii");
         assertThat(smsProperties.senderId()).isEqualTo("Tranzfa");
+        assertThat(smsProperties.notificationsEnabled()).isFalse();
+        assertThat(smsProperties.notificationTypes()).containsExactlyInAnyOrder("transaction", "security", "account");
         assertThat(pairgateProperties.baseUrl()).isEqualTo("https://pairgate.com/api/v1");
     }
 }

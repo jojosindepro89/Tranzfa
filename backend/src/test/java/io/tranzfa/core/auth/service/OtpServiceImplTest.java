@@ -57,6 +57,43 @@ class OtpServiceImplTest {
     }
 
     @Test
+    @DisplayName("Should route WHATSAPP OTP requests to sendWhatsAppOtp")
+    void shouldRouteWhatsAppChannelOtp() {
+        when(smsProviderWrapper.getIfAvailable()).thenReturn(smsDeliveryProvider);
+        when(otpTokenRepository.save(any(OtpToken.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        OtpToken saved = service.generateAndSendOtp("+2348012345678", OtpPurpose.REGISTRATION, OtpChannel.WHATSAPP, null);
+
+        assertThat(saved.getOtpCode()).matches("^\\d{6}$");
+        verify(smsDeliveryProvider).sendWhatsAppOtp(
+                eq("+2348012345678"),
+                eq(saved.getOtpCode()),
+                contains(saved.getOtpCode()));
+    }
+
+    @Test
+    @DisplayName("Should route VOICE OTP requests to sendVoiceOtp and serialize UserProfileResponse isPinSet")
+    void shouldRouteVoiceChannelOtpAndSerializeIsPinSet() throws Exception {
+        when(smsProviderWrapper.getIfAvailable()).thenReturn(smsDeliveryProvider);
+        when(otpTokenRepository.save(any(OtpToken.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        OtpToken saved = service.generateAndSendOtp("+2348012345678", OtpPurpose.REGISTRATION, OtpChannel.VOICE, null);
+
+        assertThat(saved.getOtpCode()).matches("^\\d{6}$");
+        verify(smsDeliveryProvider).sendVoiceOtp(
+                eq("+2348012345678"),
+                eq(saved.getOtpCode()),
+                contains(saved.getOtpCode()));
+
+        var dto = io.tranzfa.core.auth.dto.UserProfileResponse.builder()
+                .customerId(3L)
+                .isPinSet(true)
+                .build();
+        String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(dto);
+        assertThat(json).contains("\"isPinSet\":true");
+    }
+
+    @Test
     @DisplayName("Should fail closed when no SmsDeliveryProvider is configured")
     void shouldFailClosedWhenSmsProviderMissing() {
         when(smsProviderWrapper.getIfAvailable()).thenReturn(null);

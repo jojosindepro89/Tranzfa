@@ -216,6 +216,7 @@ class CoreBankingService {
     String? sessionId,
     String? sourceAccountId,
     String? stepUpCode,
+    String? transactionPin,
   }) async {
     const ref = '';
     final sess = sessionId ?? '';
@@ -264,6 +265,10 @@ class CoreBankingService {
       if (stepUpCode != null && stepUpCode.isNotEmpty) {
         headers['X-StepUp-Code'] = SecurityService.sanitizeTextInput(stepUpCode, maxLength: 32);
       }
+      final cleanPin = transactionPin?.trim() ?? '';
+      if (cleanPin.isNotEmpty) {
+        headers['X-Transaction-Pin'] = cleanPin;
+      }
 
       final response = await http.post(
         Uri.parse('$configuredUrl/api/v1/transfers'),
@@ -271,14 +276,17 @@ class CoreBankingService {
         body: jsonEncode({
           'idempotencyKey': SecurityService.generateIdempotencyKey('mob'),
           'destinationBankCode': bankCode,
+          'destinationBankName': SecurityService.sanitizeTextInput(bankName, maxLength: 80),
           'destinationAccountNumber': accountNumber,
+          'destinationAccountName': SecurityService.sanitizeTextInput(recipientName, maxLength: 100),
           'amountMinor': (amount * 100).round(),
           'narration': SecurityService.sanitizeTextInput(
             narration ?? 'Transfer from Tranzfa',
             maxLength: 80,
           ),
+          if (cleanPin.isNotEmpty) 'pin': cleanPin,
         }),
-      ).timeout(const Duration(seconds: 5));
+      ).timeout(const Duration(seconds: 20));
 
       if (response.statusCode == 200 || response.statusCode == 202) {
         final decoded = jsonDecode(response.body);

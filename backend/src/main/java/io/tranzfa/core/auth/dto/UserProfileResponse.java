@@ -1,5 +1,6 @@
 package io.tranzfa.core.auth.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.tranzfa.core.auth.model.enums.IdentityType;
 import io.tranzfa.core.auth.model.enums.KycTier;
@@ -49,6 +50,18 @@ public class UserProfileResponse {
     @Schema(description = "Avatar photo URL", example = "https://images.unsplash.com/photo-1534528741775-53994a69daeb")
     private String avatarUrl;
 
+    @Schema(description = "Date of birth (YYYY-MM-DD)", example = "1998-05-12")
+    private String dateOfBirth;
+
+    @Schema(description = "Masked 11-digit BVN stored for CBS onboarding", example = "222*****455")
+    private String bvnMasked;
+
+    @Schema(description = "Uploaded Nigerian government ID type (NATIONAL_ID, PASSPORT, DRIVERS_LICENSE, VOTERS_CARD)")
+    private String kycDocumentType;
+
+    @Schema(description = "Status of latest uploaded KYC verification record")
+    private String kycDocumentStatus;
+
     @Schema(description = "Primary bank routing code", example = "090999")
     private String primaryBankCode;
 
@@ -73,12 +86,14 @@ public class UserProfileResponse {
     @Schema(description = "Currency code", example = "NGN")
     private String primaryCurrency;
 
+    @JsonProperty("isPinSet")
     @Schema(description = "Whether the user has set their 4-digit transaction PIN", example = "false")
     private boolean isPinSet;
 
     @Schema(description = "Currently active/bound device UUID", example = "dev-ios-a918f-2831")
     private String currentDeviceId;
 
+    @JsonProperty("isDeviceCooldownActive")
     @Schema(description = "Whether the configured device switch cooldown is active", example = "false")
     private boolean isDeviceCooldownActive;
 

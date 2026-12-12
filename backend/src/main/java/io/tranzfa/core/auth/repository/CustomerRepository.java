@@ -19,7 +19,7 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
 
     Optional<Customer> findByIdentityId(Long identityId);
 
-    @Query("SELECT c FROM Customer c WHERE c.phone = :identifier OR c.email = :identifier")
+    @Query("SELECT c FROM Customer c WHERE c.phone = :identifier OR LOWER(c.email) = LOWER(:identifier)")
     Optional<Customer> findByIdentifier(@Param("identifier") String identifier);
 
     boolean existsByEmail(String email);

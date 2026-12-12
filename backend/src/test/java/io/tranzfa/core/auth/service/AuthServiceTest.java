@@ -433,6 +433,11 @@ class AuthServiceTest {
                 .lastName("Okonkwo")
                 .email("chidi@tranzfa.io")
                 .password("Password123!")
+                .dateOfBirth("1997-04-19")
+                .bvnOrNin("22233344455")
+                .documentType("DRIVERS_LICENSE")
+                .documentNumber("ABC123456DE")
+                .documentUrl("data:image/jpeg;base64,/9j/test")
                 .build();
 
         when(customerRepository.existsByPhone("+2348012345678")).thenReturn(false);
@@ -453,6 +458,25 @@ class AuthServiceTest {
         assertThat(res.getAccessToken()).isEqualTo("jwt-deferred");
         assertThat(res.getUser().getPrimaryAccountNumber()).isNull();
         verify(accountService, never()).createAccount(any(), any(), any());
+
+        org.mockito.ArgumentCaptor<KycVerification> kycCaptor = org.mockito.ArgumentCaptor.forClass(KycVerification.class);
+        verify(kycVerificationRepository).save(kycCaptor.capture());
+        assertThat(kycCaptor.getValue().getBvnMasked()).isEqualTo("222*****455");
+        assertThat(kycCaptor.getValue().getDateOfBirth()).isEqualTo("1997-04-19");
+        assertThat(kycCaptor.getValue().getDocumentType()).isEqualTo("DRIVERS_LICENSE");
+        assertThat(kycCaptor.getValue().getDocumentNumber()).isEqualTo("ABC123456DE");
+        assertThat(kycCaptor.getValue().getStatus()).isEqualTo("PENDING_REVIEW");
+
+        PersonalDetailsRequest missingBvn = PersonalDetailsRequest.builder()
+                .phone("+2348012345679")
+                .firstName("Chidi")
+                .lastName("Okonkwo")
+                .email("chidi2@tranzfa.io")
+                .password("Password123!")
+                .build();
+        assertThatThrownBy(() -> deferredService.registerPersonalDetails(missingBvn))
+                .isInstanceOf(io.tranzfa.core.common.exception.ValidationException.class)
+                .hasMessageContaining("11-digit Bank Verification Number");
     }
 
     @Test

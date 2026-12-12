@@ -50,6 +50,12 @@ public class Customer extends BaseEntity {
     @Column(name = "avatar_url", length = 512)
     private String avatarUrl;
 
+    @Column(name = "date_of_birth", length = 16)
+    private String dateOfBirth;
+
+    @Column(name = "bvn_masked", length = 32)
+    private String bvnMasked;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "kyc_tier", nullable = false, length = 32)
     @Builder.Default

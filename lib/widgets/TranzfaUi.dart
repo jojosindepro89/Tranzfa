@@ -1101,6 +1101,34 @@ class _TranzfaTextControllerScopeState
   Widget build(BuildContext context) => widget.builder(context, _controller);
 }
 
+/// Runs [onDispose] only after the wrapped modal or dialog route finishes
+/// unmounting, avoiding premature controller disposal during close animations.
+class TranzfaModalDisposalScope extends StatefulWidget {
+  final VoidCallback onDispose;
+  final Widget child;
+
+  const TranzfaModalDisposalScope({
+    super.key,
+    required this.onDispose,
+    required this.child,
+  });
+
+  @override
+  State<TranzfaModalDisposalScope> createState() =>
+      _TranzfaModalDisposalScopeState();
+}
+
+class _TranzfaModalDisposalScopeState extends State<TranzfaModalDisposalScope> {
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// Borderless orbital arc watermark for Tranzfa cards and hero surfaces.
 class TranzfaOrbitalWavesPainter extends CustomPainter {
   final double opacity;

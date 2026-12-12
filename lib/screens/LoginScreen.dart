@@ -1,18 +1,28 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../services/BankingService.dart';
 import '../services/ApiService.dart';
 import '../services/BiometricService.dart';
 import '../services/PushNotificationService.dart';
+import '../services/SecureVaultService.dart';
 import '../widgets/TranzfaUi.dart';
 import 'DashboardScreen.dart';
 import 'ForgotPasswordScreen.dart';
+import 'OnboardingScreen.dart';
 import 'SignupFlowScreen.dart';
 import 'SupportCenterScreen.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final bool allowBackToOnboarding;
+  final bool autoPromptBiometrics;
+
+  const LoginScreen({
+    super.key,
+    this.allowBackToOnboarding = false,
+    this.autoPromptBiometrics = true,
+  });
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -27,6 +37,8 @@ class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _passwordController = TextEditingController();
   bool _isPasswordVisible = false;
   bool _isLoading = false;
+  bool _rememberCredentials = true;
+  bool _autoBiometricTriggered = false;
 
   bool get _isLocalDemoMode =>
       kDebugMode && ApiService.authBaseUrl.trim().isEmpty;
@@ -56,9 +68,43 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     final bankService = Provider.of<BankingService>(context, listen: false);
-    if (bankService.userEmail.isNotEmpty) {
-      _credentialsController.text = bankService.userEmail;
+    final initialIdentifier = bankService.userEmail.isNotEmpty
+        ? bankService.userEmail
+        : bankService.savedIdentifier;
+    if (initialIdentifier.isNotEmpty) {
+      _credentialsController.text = initialIdentifier;
+      if (SecureVaultService.hasSavedPassword &&
+          initialIdentifier.trim().toLowerCase() ==
+              SecureVaultService.savedIdentifier.trim().toLowerCase()) {
+        _passwordController.text = SecureVaultService.savedPassword;
+      }
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeAutoPromptBiometrics();
+    });
+  }
+
+  Future<void> _maybeAutoPromptBiometrics() async {
+    if (!mounted || !widget.autoPromptBiometrics || _autoBiometricTriggered) {
+      return;
+    }
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+      return;
+    }
+    final bankService = Provider.of<BankingService>(context, listen: false);
+    final identifier = _credentialsController.text.trim();
+    if (!bankService.hasRegisteredAccount ||
+        !bankService.biometricsEnabled ||
+        identifier.isEmpty) {
+      return;
+    }
+    final available = await BiometricService.canAuthenticate();
+    if (!mounted || !available || _autoBiometricTriggered || _isLoading) {
+      return;
+    }
+    _autoBiometricTriggered = true;
+    await _handleBiometricLogin(isAutoTrigger: true);
   }
 
   @override
@@ -135,7 +181,7 @@ class _LoginScreenState extends State<LoginScreen> {
           res['message']?.toString() ?? 'A verification code is required for this login.',
         );
       } else {
-        _completeLogin(res, identifier);
+        _completeLogin(res, identifier, plainPassword: _passwordController.text);
       }
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -147,7 +193,11 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<void> _completeLogin(Map<String, dynamic> response, String identifier) async {
+  Future<void> _completeLogin(
+    Map<String, dynamic> response,
+    String identifier, {
+    String? plainPassword,
+  }) async {
     final token = response['token']?.toString();
     if (token == null || token.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -156,15 +206,43 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
     final user = response['user'];
-    final email = user is Map<String, dynamic> ? user['email']?.toString() ?? identifier : identifier;
-    final name = user is Map<String, dynamic>
-        ? user['fullName']?.toString() ?? user['firstName']?.toString() ?? email
+    final userMap = user is Map<String, dynamic> ? user : null;
+    final email = userMap != null ? userMap['email']?.toString() ?? identifier : identifier;
+    final name = userMap != null
+        ? userMap['fullName']?.toString() ?? userMap['firstName']?.toString() ?? email
         : email;
     final bankService = Provider.of<BankingService>(context, listen: false);
     bankService.login(name, email);
     final profile = await ApiService.fetchCurrentProfile();
     if (!mounted) return;
     if (profile != null) bankService.applyServerProfile(profile);
+
+    final bool? resolvedPinSet = (profile != null &&
+            (profile.containsKey('isPinSet') || profile.containsKey('pinSet')))
+        ? (profile['isPinSet'] ?? profile['pinSet']) == true
+        : (userMap != null &&
+                (userMap.containsKey('isPinSet') || userMap.containsKey('pinSet')))
+            ? (userMap['isPinSet'] ?? userMap['pinSet']) == true
+            : (bankService.isPinSet ? true : null);
+
+    if (_rememberCredentials) {
+      final canBio = await BiometricService.canAuthenticate();
+      await bankService.rememberAuthenticatedAccount(
+        identifier: email.isNotEmpty ? email : identifier,
+        fullName: bankService.userFullName.isNotEmpty ? bankService.userFullName : name,
+        password: plainPassword,
+        biometricsEnabled: canBio || bankService.biometricsEnabled,
+        isPinSet: resolvedPinSet,
+      );
+      if (canBio && ApiService.hasLiveSession) {
+        await ApiService.registerDevicePasskey();
+      }
+    } else {
+      await bankService.forgetSavedAccount();
+    }
+    TextInput.finishAutofillContext(shouldSave: _rememberCredentials);
+    if (!mounted) return;
+
     ApiService.listenForPushTokenRefreshes();
     PushNotificationService.getToken().then((token) {
       if (token != null) ApiService.registerPushToken(token);
@@ -186,7 +264,7 @@ class _LoginScreenState extends State<LoginScreen> {
       backgroundColor: Colors.transparent,
       builder: (modalContext) {
         final t = TranzfaTokens.of(modalContext);
-        return _ModalDisposalScope(
+        return TranzfaModalDisposalScope(
           onDispose: () {
             for (final controller in otpControllers) {
               controller.dispose();
@@ -325,7 +403,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
                         if (res['success'] == true) {
                           Navigator.of(modalContext).pop();
-                          if (mounted) _completeLogin(res, identifier);
+                          if (mounted) {
+                            _completeLogin(
+                              res,
+                              identifier,
+                              plainPassword: _passwordController.text,
+                            );
+                          }
                         } else {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(content: Text(res['message'] ?? 'OTP verification failed')),
@@ -345,8 +429,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
   // FACTOR 3: TRANZFA SECURE PIN SHEET
   Future<void> _showFactor3PinModal() {
+    final bankService = Provider.of<BankingService>(context, listen: false);
     final pinController = TextEditingController();
+    final initialId = _credentialsController.text.trim().isNotEmpty
+        ? _credentialsController.text.trim()
+        : bankService.savedIdentifier;
+    final idController = TextEditingController(text: initialId);
     bool isVerifyingPin = false;
+    String? localError;
 
     return showModalBottomSheet<void>(
       context: context,
@@ -354,10 +444,14 @@ class _LoginScreenState extends State<LoginScreen> {
       backgroundColor: Colors.transparent,
       builder: (modalContext) {
         final t = TranzfaTokens.of(modalContext);
-        return _ModalDisposalScope(
-          onDispose: pinController.dispose,
+        return TranzfaModalDisposalScope(
+          onDispose: () {
+            pinController.dispose();
+            idController.dispose();
+          },
           child: StatefulBuilder(
             builder: (context, setModalState) {
+              final currentId = idController.text.trim();
               return Container(
                 padding: EdgeInsets.only(
                   top: 20,
@@ -406,17 +500,23 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Enter your 4 digit account PIN to unlock.',
+                      currentId.isNotEmpty
+                          ? 'Enter the 4-digit PIN for $currentId'
+                          : 'Enter your 4 digit account PIN to unlock.',
+                      textAlign: TextAlign.center,
                       style: TextStyle(
                         fontFamily: 'Inter',
                         color: t.textMuted,
                         fontSize: 13.5,
                       ),
                     ),
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 20),
                     TextField(
+                      key: const Key('loginPinSheetField'),
                       controller: pinController,
+                      autofocus: true,
                       keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                       obscureText: true,
                       maxLength: 4,
                       textAlign: TextAlign.center,
@@ -448,26 +548,62 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 22),
+                    if (!_isLocalDemoMode && initialId.isEmpty) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        key: const Key('loginPinIdentifierField'),
+                        controller: idController,
+                        keyboardType: TextInputType.emailAddress,
+                        onChanged: (_) => setModalState(() => localError = null),
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          color: t.textPrimary,
+                          fontSize: 14,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: 'Registered email or phone',
+                          hintText: 'ada@okafor.ng or +234...',
+                          filled: true,
+                          fillColor: t.surface,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(color: t.border),
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (localError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        localError!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          color: t.crimson,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 20),
                     TranzfaPrimaryButton(
                       label: 'Sign in with PIN',
                       isLoading: isVerifyingPin,
                       onPressed: () async {
-                        final identifier = _credentialsController.text.trim();
-                        final bankService = Provider.of<BankingService>(
-                          context,
-                          listen: false,
-                        );
+                        final enteredPin = pinController.text.trim();
+                        final typedMainId = _credentialsController.text.trim();
+                        final identifier = idController.text.trim().isNotEmpty
+                            ? idController.text.trim()
+                            : (typedMainId.isNotEmpty
+                                ? typedMainId
+                                : bankService.savedIdentifier);
                         if (_isLocalDemoMode ||
                             (bankService.requiresReauth &&
                                 bankService.isDemoSession)) {
                           if (bankService.pinRateLimiter.isLocked) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
+                            setModalState(
+                              () => localError =
                                   'Too many PIN attempts. Wait ${bankService.pinRateLimiter.remainingCooldown().inSeconds}s.',
-                                ),
-                              ),
                             );
                             return;
                           }
@@ -479,7 +615,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   normalized ==
                                       bankService.userEmail.toLowerCase());
                           final validPin = bankService
-                              .verifyTransactionPin(pinController.text);
+                              .verifyTransactionPin(enteredPin);
                           if (matchesUser && validPin) {
                             Navigator.of(modalContext).pop();
                             if (!mounted) return;
@@ -496,38 +632,43 @@ class _LoginScreenState extends State<LoginScreen> {
                               _completeDemoLogin();
                             }
                           } else {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  bankService.pinRateLimiter.isLocked
-                                      ? 'PIN locked. Try again in ${bankService.pinRateLimiter.remainingCooldown().inSeconds}s.'
-                                      : 'Incorrect 4-digit PIN.',
-                                ),
-                              ),
+                            setModalState(
+                              () => localError = bankService.pinRateLimiter.isLocked
+                                  ? 'PIN locked. Try again in ${bankService.pinRateLimiter.remainingCooldown().inSeconds}s.'
+                                  : 'Incorrect 4-digit PIN.',
                             );
                           }
                           return;
                         }
-                        if (identifier.isEmpty || pinController.text.length != 4) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Enter your email or phone number and 4 digit PIN.'),
-                            ),
+                        if (identifier.isEmpty) {
+                          setModalState(
+                            () => localError =
+                                'Enter your registered email or phone number above.',
                           );
                           return;
                         }
-                        setModalState(() => isVerifyingPin = true);
+                        if (enteredPin.length != 4) {
+                          setModalState(
+                            () => localError = 'Enter your 4-digit PIN.',
+                          );
+                          return;
+                        }
+                        setModalState(() {
+                          isVerifyingPin = true;
+                          localError = null;
+                        });
 
                         final res = await ApiService.loginFactor1(
                           email: identifier,
                           password: '',
                           loginMethod: 'PIN',
-                          pin: pinController.text,
+                          pin: enteredPin,
                         );
                         if (!modalContext.mounted) return;
                         setModalState(() => isVerifyingPin = false);
 
                         if (res['success'] == true) {
+                          _credentialsController.text = identifier;
                           Navigator.of(modalContext).pop();
 
                           if (!mounted) return;
@@ -539,11 +680,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                   'A verification code is required for this login.',
                             );
                           } else {
+                            bankService.markServerPinSet(true);
                             _completeLogin(res, identifier);
                           }
                         } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(res['message'] ?? 'PIN sign in failed.')),
+                          setModalState(
+                            () => localError = res['message']?.toString() ??
+                                'PIN sign in failed.',
                           );
                         }
                       },
@@ -559,11 +702,11 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   // TRANZFA BIOMETRIC UNLOCK SHEET (runs native Android BiometricPrompt + Passkey sign-in)
-  Future<void> _handleBiometricLogin() async {
+  Future<void> _handleBiometricLogin({bool isAutoTrigger = false}) async {
     final bankService = Provider.of<BankingService>(context, listen: false);
     final available = await BiometricService.canAuthenticate();
     if (!available) {
-      if (mounted) _showBiometricInfoModal();
+      if (!isAutoTrigger && mounted) _showBiometricInfoModal();
       return;
     }
     final verified = await BiometricService.authenticate(
@@ -572,11 +715,13 @@ class _LoginScreenState extends State<LoginScreen> {
     );
     if (!mounted) return;
     if (!verified) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Biometric check cancelled. Use your PIN or password.'),
-        ),
-      );
+      if (!isAutoTrigger) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Biometric check cancelled. Use your PIN or password.'),
+          ),
+        );
+      }
       return;
     }
 
@@ -594,7 +739,9 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    final identifier = _credentialsController.text.trim();
+    final typedId = _credentialsController.text.trim();
+    final identifier =
+        typedId.isNotEmpty ? typedId : bankService.savedIdentifier;
     if (identifier.isEmpty) {
       _showBiometricInfoModal(
         customMessage:
@@ -604,9 +751,20 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     setState(() => _isLoading = true);
-    final res = await ApiService.loginWithBiometricPasskey(
+    var res = await ApiService.loginWithBiometricPasskey(
       identifier: identifier,
     );
+    String? usedSavedPassword;
+    if (res['success'] != true &&
+        SecureVaultService.hasSavedPassword &&
+        identifier.toLowerCase() ==
+            SecureVaultService.savedIdentifier.trim().toLowerCase()) {
+      usedSavedPassword = SecureVaultService.savedPassword;
+      res = await ApiService.loginFactor1(
+        email: identifier,
+        password: usedSavedPassword,
+      );
+    }
     if (!mounted) return;
     setState(() => _isLoading = false);
 
@@ -619,7 +777,7 @@ class _LoginScreenState extends State<LoginScreen> {
               'A verification code is required for this device.',
         );
       } else {
-        _completeLogin(res, identifier);
+        _completeLogin(res, identifier, plainPassword: usedSavedPassword);
       }
     } else {
       _showBiometricInfoModal(
@@ -714,7 +872,10 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final t = TranzfaTokens.of(context);
-    final bankService = Provider.of<BankingService>(context, listen: false);
+    final bankService = Provider.of<BankingService>(context);
+    final canGoBack = Navigator.of(context).canPop() ||
+        widget.allowBackToOnboarding ||
+        bankService.hasRegisteredAccount;
 
     return Scaffold(
       backgroundColor: t.bg,
@@ -724,9 +885,18 @@ class _LoginScreenState extends State<LoginScreen> {
             children: [
               TranzfaBackHeader(
                 title: 'Welcome back',
-                showBackButton: Navigator.of(context).canPop(),
+                showBackButton: canGoBack,
+                onBack: () {
+                  if (Navigator.of(context).canPop()) {
+                    Navigator.of(context).pop();
+                  } else {
+                    Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(builder: (_) => const OnboardingScreen()),
+                    );
+                  }
+                },
                 padding: EdgeInsets.fromLTRB(
-                  Navigator.of(context).canPop() ? 14 : 20,
+                  canGoBack ? 14 : 20,
                   8,
                   16,
                   8,
@@ -856,73 +1026,32 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       const SizedBox(height: 16),
 
-                      TranzfaSurfaceCard(
-                        padding: const EdgeInsets.fromLTRB(15, 12, 15, 10),
-                        radius: 14,
+                      AutofillGroup(
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'Phone number or email',
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                color: t.textMuted,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            TextField(
-                              controller: _credentialsController,
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                color: t.textPrimary,
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w500,
-                              ),
-                              decoration: InputDecoration(
-                                filled: false,
-                                isDense: true,
-                                hintText: 'ada@okafor.ng or +234...',
-                                hintStyle: TextStyle(
-                                  fontFamily: 'Inter',
-                                  color: t.textMuted.withValues(alpha: 0.7),
-                                  fontSize: 14.5,
-                                ),
-                                contentPadding:
-                                    const EdgeInsets.symmetric(vertical: 4),
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      TranzfaSurfaceCard(
-                        padding: const EdgeInsets.fromLTRB(15, 12, 15, 10),
-                        radius: 14,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Password',
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                color: t.textMuted,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _passwordController,
-                                    obscureText: !_isPasswordVisible,
+                            TranzfaSurfaceCard(
+                              padding:
+                                  const EdgeInsets.fromLTRB(15, 12, 15, 10),
+                              radius: 14,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Phone number or email',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      color: t.textMuted,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  TextField(
+                                    controller: _credentialsController,
+                                    autofillHints: const [
+                                      AutofillHints.username,
+                                      AutofillHints.email,
+                                    ],
                                     style: TextStyle(
                                       fontFamily: 'Inter',
                                       color: t.textPrimary,
@@ -932,7 +1061,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                     decoration: InputDecoration(
                                       filled: false,
                                       isDense: true,
-                                      hintText: '••••••••••••',
+                                      hintText: 'ada@okafor.ng or +234...',
                                       hintStyle: TextStyle(
                                         fontFamily: 'Inter',
                                         color:
@@ -947,23 +1076,80 @@ class _LoginScreenState extends State<LoginScreen> {
                                       focusedBorder: InputBorder.none,
                                     ),
                                   ),
-                                ),
-                                GestureDetector(
-                                  onTap: () => setState(
-                                    () => _isPasswordVisible =
-                                        !_isPasswordVisible,
-                                  ),
-                                  child: Text(
-                                    _isPasswordVisible ? 'Hide' : 'Show',
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TranzfaSurfaceCard(
+                              padding:
+                                  const EdgeInsets.fromLTRB(15, 12, 15, 10),
+                              radius: 14,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Password',
                                     style: TextStyle(
                                       fontFamily: 'Inter',
-                                      color: t.textAccent,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
+                                      color: t.textMuted,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
                                     ),
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _passwordController,
+                                          obscureText: !_isPasswordVisible,
+                                          autofillHints: const [
+                                            AutofillHints.password,
+                                          ],
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            color: t.textPrimary,
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                          decoration: InputDecoration(
+                                            filled: false,
+                                            isDense: true,
+                                            hintText: '••••••••••••',
+                                            hintStyle: TextStyle(
+                                              fontFamily: 'Inter',
+                                              color: t.textMuted
+                                                  .withValues(alpha: 0.7),
+                                              fontSize: 14.5,
+                                            ),
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                    vertical: 4),
+                                            border: InputBorder.none,
+                                            enabledBorder: InputBorder.none,
+                                            focusedBorder: InputBorder.none,
+                                          ),
+                                        ),
+                                      ),
+                                      GestureDetector(
+                                        onTap: () => setState(
+                                          () => _isPasswordVisible =
+                                              !_isPasswordVisible,
+                                        ),
+                                        child: Text(
+                                          _isPasswordVisible ? 'Hide' : 'Show',
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            color: t.textAccent,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
@@ -974,15 +1160,41 @@ class _LoginScreenState extends State<LoginScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Expanded(
-                            child: Text(
-                              'Remember this device',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                color: t.textPrimary,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
+                            child: GestureDetector(
+                              onTap: () => setState(
+                                () => _rememberCredentials =
+                                    !_rememberCredentials,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: Checkbox(
+                                      value: _rememberCredentials,
+                                      onChanged: (v) => setState(
+                                        () => _rememberCredentials = v ?? true,
+                                      ),
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      'Save password & biometrics',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        color: t.textPrimary,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -1145,25 +1357,4 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
-}
-
-class _ModalDisposalScope extends StatefulWidget {
-  const _ModalDisposalScope({required this.onDispose, required this.child});
-
-  final VoidCallback onDispose;
-  final Widget child;
-
-  @override
-  State<_ModalDisposalScope> createState() => _ModalDisposalScopeState();
-}
-
-class _ModalDisposalScopeState extends State<_ModalDisposalScope> {
-  @override
-  void dispose() {
-    widget.onDispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
 }

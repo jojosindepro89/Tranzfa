@@ -18,7 +18,7 @@ public class WebAuthnProviderConfiguration {
 
     @Bean
     @Primary
-    @Profile("local")
+    @Profile({"local", "neon"})
     public WebAuthnProvider webAuthnProvider(
             AppProperties appProperties,
             YubicoWebAuthnProvider yubicoWebAuthnProvider,
@@ -32,7 +32,7 @@ public class WebAuthnProviderConfiguration {
 
     @Bean
     @Primary
-    @Profile("!local")
+    @Profile("!local & !neon")
     public WebAuthnProvider productionWebAuthnProvider(YubicoWebAuthnProvider yubicoWebAuthnProvider) {
         return yubicoWebAuthnProvider;
     }

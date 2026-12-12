@@ -24,7 +24,7 @@ import java.util.Base64;
  */
 @Slf4j
 @Component
-@Profile("local")
+@Profile({"local", "neon"})
 public class MockWebAuthnProvider implements WebAuthnProvider {
 
     private static final String RP_ID = "tranzfa.io";

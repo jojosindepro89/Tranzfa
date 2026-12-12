@@ -31,6 +31,7 @@ public final class NeonEnvBootstrap {
                 return;
             }
         }
+        applyToSystemProperties(Map.of());
     }
 
     public static void loadFromFile(Path envFile) {
@@ -74,10 +75,28 @@ public final class NeonEnvBootstrap {
                 "NEON_DIRECT_DATABASE_URL",
                 "SPRING_DATASOURCE_URL",
                 "SPRING_DATASOURCE_USERNAME",
-                "SPRING_DATASOURCE_PASSWORD")) {
+                "SPRING_DATASOURCE_PASSWORD",
+                "DATABASE_URL",
+                "POSTGRES_URL",
+                "DATABASE_URL_UNPOOLED",
+                "POSTGRES_URL_NON_POOLING")) {
             String envVal = System.getenv(key);
             if (envVal != null && !envVal.isBlank() && !isPlaceholder(envVal)) {
                 merged.put(key, envVal);
+            }
+        }
+        if (isBlank(merged.get("NEON_DATABASE_URL"))) {
+            String fallback = firstNonBlank(merged.get("DATABASE_URL"), merged.get("POSTGRES_URL"));
+            if (fallback != null) {
+                merged.put("NEON_DATABASE_URL", fallback);
+            }
+        }
+        if (isBlank(merged.get("NEON_DIRECT_DATABASE_URL"))) {
+            String directFallback = firstNonBlank(
+                    merged.get("DATABASE_URL_UNPOOLED"),
+                    merged.get("POSTGRES_URL_NON_POOLING"));
+            if (directFallback != null) {
+                merged.put("NEON_DIRECT_DATABASE_URL", directFallback);
             }
         }
         Map<String, String> normalized = normalizeDatabaseVars(merged);
@@ -217,6 +236,15 @@ public final class NeonEnvBootstrap {
 
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (!isBlank(value)) {
+                return value;
+            }
+        }
+        return null;
     }
 
     private record ParsedPgUri(String jdbcUrl, String username, String password) {

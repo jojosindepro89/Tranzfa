@@ -19,6 +19,8 @@ import io.tranzfa.core.auth.repository.StaffUserRepository;
 import io.tranzfa.core.common.exception.ResourceNotFoundException;
 import io.tranzfa.core.common.exception.UnauthorizedException;
 import io.tranzfa.core.config.AppProperties;
+import io.tranzfa.core.kyc.model.entity.KycVerification;
+import io.tranzfa.core.kyc.repository.KycVerificationRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
@@ -46,6 +48,7 @@ public class AuthHelper {
     private final PinService pinService;
     private final OtpService otpService;
     private final AppProperties appProperties;
+    private final KycVerificationRepository kycVerificationRepository;
 
     @Transactional(readOnly = true)
     public Identity resolveIdentity(String identifier, IdentityType userType) {
@@ -56,6 +59,16 @@ public class AuthHelper {
 
         if (userType == null || userType == IdentityType.CUSTOMER) {
             return customerRepository.findByIdentifier(cleanId)
+                    .or(() -> {
+                        String digits = cleanId.replaceAll("[^0-9]", "");
+                        if (digits.startsWith("0") && digits.length() == 11) {
+                            return customerRepository.findByIdentifier("+234" + digits.substring(1));
+                        }
+                        if (digits.startsWith("234") && digits.length() == 13) {
+                            return customerRepository.findByIdentifier("+" + digits);
+                        }
+                        return java.util.Optional.empty();
+                    })
                     .map(Customer::getIdentity)
                     .map(this::requireActiveIdentity)
                     .orElseThrow(() -> new ResourceNotFoundException("No customer identity matched the supplied identifier."));
@@ -96,6 +109,9 @@ public class AuthHelper {
             }
 
             boolean isPinSet = pinService.isPinSet(identity);
+            KycVerification latestKyc = kycVerificationRepository
+                    .findTopByCustomerIdOrderByCreatedOnDesc(customer.getId())
+                    .orElse(null);
             io.tranzfa.core.common.model.Money availableMoney = primaryAccount != null
                     ? primaryAccount.getAvailableMoney()
                     : io.tranzfa.core.common.model.Money.zeroNgn();
@@ -126,6 +142,10 @@ public class AuthHelper {
                     .email(customer.getEmail())
                     .phone(customer.getPhone())
                     .avatarUrl(customer.getAvatarUrl())
+                    .dateOfBirth(customer.getDateOfBirth())
+                    .bvnMasked(customer.getBvnMasked())
+                    .kycDocumentType(latestKyc != null ? latestKyc.getDocumentType() : null)
+                    .kycDocumentStatus(latestKyc != null ? latestKyc.getStatus() : null)
                     .kycTier(customer.getKycTier())
                     .primaryAccountNumber(primaryAccount != null ? primaryAccount.getAccountNumber() : null)
                     .primaryBankCode(primaryAccount != null ? bankCode : null)

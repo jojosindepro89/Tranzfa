@@ -9,6 +9,10 @@ if [ ! -f ".env.neon" ]; then
 fi
 
 set -a
+if [ -f ".env" ]; then
+  # shellcheck disable=SC1091
+  source .env
+fi
 # shellcheck disable=SC1091
 source .env.neon
 set +a

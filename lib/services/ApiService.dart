@@ -1,9 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'SecurityService.dart';
 import 'package:http/http.dart' as http;
 import 'PushNotificationService.dart';
+import 'SecureVaultService.dart';
 
 class ApiService {
   // The legacy URL is retained for existing non-auth screens. Point API_BASE_URL
@@ -25,6 +26,12 @@ class ApiService {
     _refreshToken = null;
   }
 
+  @visibleForTesting
+  static void setSessionForTest(String jwtToken, {String? refreshToken}) {
+    _jwtToken = jwtToken;
+    _refreshToken = refreshToken;
+  }
+
   static Future<void> logout() async {
     final refreshToken = _refreshToken;
     if (_jwtToken != null && authBaseUrl.trim().isNotEmpty) {
@@ -40,7 +47,7 @@ class ApiService {
     }
     clearSession();
   }
-  static final String _deviceId = _createDeviceId();
+  static String get _deviceId => SecureVaultService.deviceId;
   static bool _pushRefreshListening = false;
 
   static Future<Map<String, dynamic>?> fetchCurrentProfile() async {
@@ -168,11 +175,6 @@ class ApiService {
     }
   }
 
-  static String _createDeviceId() {
-    final random = Random.secure();
-    return List.generate(32, (_) => random.nextInt(16).toRadixString(16)).join();
-  }
-
   static void setCustomBaseUrl(String url) {
     final trimmed = url.trim().replaceAll(RegExp(r'/+$'), '');
     if (trimmed.isNotEmpty && !SecurityService.isAllowedEndpointUri(trimmed)) {
@@ -196,10 +198,22 @@ class ApiService {
     return headers;
   }
 
+  static const Duration _authTimeout = Duration(seconds: 25);
+
   static Map<String, dynamic> _decodeObject(String body) {
     final decoded = jsonDecode(body);
     if (decoded is Map<String, dynamic>) return decoded;
     throw const FormatException('Expected a JSON object from the authentication service.');
+  }
+
+  static Map<String, dynamic>? _tryDecodeObject(String body) {
+    if (body.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   static Map<String, dynamic> _responseData(Map<String, dynamic> response) {
@@ -207,48 +221,153 @@ class ApiService {
     return data is Map<String, dynamic> ? data : response;
   }
 
-  static Future<Map<String, dynamic>> initiatePhoneRegistration(String phone) async {
+  static bool _isLoopbackUrl(String rawUrl) {
+    final host = Uri.tryParse(rawUrl.trim())?.host.toLowerCase();
+    return host == '127.0.0.1' ||
+        host == 'localhost' ||
+        host == '10.0.2.2' ||
+        host == '::1';
+  }
+
+  static Map<String, dynamic> _httpErrorResult(
+    http.Response response,
+    String actionPrefix,
+  ) {
+    final body = _tryDecodeObject(response.body);
+    if (body != null) {
+      return {'success': false, 'message': _errorMessage(body, response.statusCode)};
+    }
+    return {
+      'success': false,
+      'message': '$actionPrefix Server error (HTTP ${response.statusCode}). Please try again.',
+    };
+  }
+
+  static Map<String, dynamic> _exceptionErrorResult(
+    Object error,
+    String actionPrefix,
+  ) {
+    if (kDebugMode) {
+      debugPrint('ApiService error ($actionPrefix): ${error.runtimeType}');
+    }
+    if (error is TimeoutException) {
+      return {
+        'success': false,
+        'message': '$actionPrefix Server took too long to respond. Please try again.',
+      };
+    }
+    if (error is FormatException) {
+      return {
+        'success': false,
+        'message': '$actionPrefix Server returned an unexpected response.',
+      };
+    }
+    if (_isLoopbackUrl(authBaseUrl)) {
+      return {
+        'success': false,
+        'message':
+            '$actionPrefix Cannot reach local backend ($authBaseUrl). Reconnect USB and run adb reverse tcp:8080 tcp:8080.',
+      };
+    }
+    return {
+      'success': false,
+      'message': '$actionPrefix Check your connection and try again.',
+    };
+  }
+
+  @visibleForTesting
+  static Future<http.Response> Function(
+    Uri uri,
+    Map<String, String> headers,
+    String body,
+  )? testAuthPostOverride;
+
+  static Future<Map<String, dynamic>> _postAuthJson({
+    required String path,
+    required Map<String, dynamic> payload,
+    required String actionPrefix,
+    required Map<String, dynamic> Function(Map<String, dynamic> body) onSuccess,
+    Set<int> successStatusCodes = const {200},
+    String unconfiguredMessage = 'Authentication server is not configured.',
+  }) async {
     if (authBaseUrl.trim().isEmpty) {
-      return {'success': false, 'message': 'Authentication server is not configured.'};
+      return {'success': false, 'message': unconfiguredMessage};
     }
     try {
-      final response = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/initiate-phone'),
-        headers: _getHeaders(),
-        body: jsonEncode({'phone': phone, 'channel': 'SMS'}),
-      ).timeout(const Duration(seconds: 15));
-      final body = _decodeObject(response.body);
-      if (response.statusCode == 200) {
-        return {'success': true, 'message': body['message'] ?? 'Verification code sent.'};
+      final uri = Uri.parse('$authBaseUrl$path');
+      final headers = _getHeaders();
+      final encodedBody = jsonEncode(payload);
+      final response = await (testAuthPostOverride != null
+              ? testAuthPostOverride!(uri, headers, encodedBody)
+              : http.post(uri, headers: headers, body: encodedBody))
+          .timeout(_authTimeout);
+      if (!successStatusCodes.contains(response.statusCode)) {
+        return _httpErrorResult(response, actionPrefix);
       }
-      return {'success': false, 'message': _errorMessage(body, response.statusCode)};
-    } catch (_) {
-      return {'success': false, 'message': 'Could not send the verification code. Check your connection and try again.'};
+      final body = _tryDecodeObject(response.body);
+      if (body == null) {
+        return {
+          'success': false,
+          'message': '$actionPrefix Server returned an unexpected response.',
+        };
+      }
+      return onSuccess(body);
+    } catch (e) {
+      return _exceptionErrorResult(e, actionPrefix);
     }
+  }
+
+  @visibleForTesting
+  static Future<Map<String, dynamic>> Function(String phone)?
+      testInitiatePhoneOverride;
+
+  @visibleForTesting
+  static Future<Map<String, dynamic>> Function({
+    required String phone,
+    required String otp,
+  })? testVerifyRegistrationOtpOverride;
+
+  static Future<Map<String, dynamic>> initiatePhoneRegistration(
+    String phone, {
+    String channel = 'SMS',
+  }) async {
+    if (testInitiatePhoneOverride != null) {
+      return testInitiatePhoneOverride!(phone);
+    }
+    final normalizedChannel = channel.trim().toUpperCase();
+    return _postAuthJson(
+      path: '/api/v1/auth/initiate-phone',
+      payload: {
+        'phone': phone,
+        'channel': normalizedChannel.isEmpty ? 'SMS' : normalizedChannel,
+      },
+      actionPrefix: 'Could not send the verification code.',
+      onSuccess: (body) => {
+        'success': true,
+        'message': body['message'] ?? 'Verification code sent.',
+      },
+    );
   }
 
   static Future<Map<String, dynamic>> verifyRegistrationOtp({
     required String phone,
     required String otp,
   }) async {
-    if (authBaseUrl.trim().isEmpty) {
-      return {'success': false, 'message': 'Authentication server is not configured.'};
+    if (testVerifyRegistrationOtpOverride != null) {
+      return testVerifyRegistrationOtpOverride!(phone: phone, otp: otp);
     }
-    try {
-      final response = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/otp/verify'),
-        headers: _getHeaders(),
-        body: jsonEncode({'identifier': phone, 'otpCode': otp, 'purpose': 'REGISTRATION'}),
-      ).timeout(const Duration(seconds: 15));
-      final body = _decodeObject(response.body);
-      final data = _responseData(body);
-      if (response.statusCode == 200 && data['verified'] == true) {
-        return {'success': true, 'verificationToken': data['verificationToken']};
-      }
-      return {'success': false, 'message': _errorMessage(body, response.statusCode)};
-    } catch (_) {
-      return {'success': false, 'message': 'Could not verify the code. Check your connection and try again.'};
-    }
+    return _postAuthJson(
+      path: '/api/v1/auth/otp/verify',
+      payload: {'identifier': phone, 'otpCode': otp, 'purpose': 'REGISTRATION'},
+      actionPrefix: 'Could not verify the code.',
+      onSuccess: (body) {
+        final data = _responseData(body);
+        if (data['verified'] == true) {
+          return {'success': true, 'verificationToken': data['verificationToken']};
+        }
+        return {'success': false, 'message': _errorMessage(body, 200)};
+      },
+    );
   }
 
   static Future<Map<String, dynamic>> createPersonalAccount({
@@ -260,45 +379,58 @@ class ApiService {
     required String verificationToken,
     String? dateOfBirth,
     String? bvnOrNin,
+    String? documentType,
+    String? documentNumber,
+    String? documentUrl,
+    String? documentBackUrl,
     bool marketingOptIn = false,
   }) async {
-    if (authBaseUrl.trim().isEmpty) {
-      return {'success': false, 'message': 'Authentication server is not configured.'};
-    }
-    try {
-      final response = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/personal-details'),
-        headers: _getHeaders(),
-        body: jsonEncode({
-          'phone': phone,
-          'firstName': firstName,
-          'lastName': lastName,
-          'email': email.trim().toLowerCase(),
-          'password': password,
-          'verificationToken': verificationToken,
-          if (dateOfBirth != null) 'dateOfBirth': dateOfBirth,
-          if (bvnOrNin != null && bvnOrNin.isNotEmpty) 'bvnOrNin': bvnOrNin,
-          'marketingOptIn': marketingOptIn,
-        }),
-      ).timeout(const Duration(seconds: 20));
-      final body = _decodeObject(response.body);
-      final data = _responseData(body);
-      if (response.statusCode == 200 || response.statusCode == 201) {
+    return _postAuthJson(
+      path: '/api/v1/auth/personal-details',
+      payload: {
+        'phone': phone,
+        'firstName': firstName,
+        'lastName': lastName,
+        'email': email.trim().toLowerCase(),
+        'password': password,
+        'verificationToken': verificationToken,
+        if (dateOfBirth != null) 'dateOfBirth': dateOfBirth,
+        if (bvnOrNin != null && bvnOrNin.isNotEmpty) 'bvnOrNin': bvnOrNin,
+        if (documentType != null && documentType.isNotEmpty)
+          'documentType': documentType,
+        if (documentNumber != null && documentNumber.isNotEmpty)
+          'documentNumber': documentNumber,
+        if (documentUrl != null && documentUrl.isNotEmpty)
+          'documentUrl': documentUrl,
+        if (documentBackUrl != null && documentBackUrl.isNotEmpty)
+          'documentBackUrl': documentBackUrl,
+        'marketingOptIn': marketingOptIn,
+      },
+      actionPrefix: 'Could not create your account.',
+      successStatusCodes: const {200, 201},
+      onSuccess: (body) {
+        final data = _responseData(body);
         final token = data['accessToken']?.toString();
         if (token == null || token.isEmpty) {
-          return {'success': false, 'message': 'Account was created but the server did not issue a login token.'};
+          return {
+            'success': false,
+            'message': 'Account was created but the server did not issue a login token.',
+          };
         }
         _jwtToken = token;
         _refreshToken = data['refreshToken']?.toString();
         return {'success': true, 'user': data['user'], 'token': token};
-      }
-      return {'success': false, 'message': _errorMessage(body, response.statusCode)};
-    } catch (_) {
-      return {'success': false, 'message': 'Could not create your account. Check your connection and try again.'};
-    }
+      },
+    );
   }
 
   static String _errorMessage(Map<String, dynamic> response, int statusCode) {
+    final rawData = response['data'];
+    if (response['message']?.toString() == 'Request validation failed' &&
+        rawData is Map &&
+        rawData.values.isNotEmpty) {
+      return rawData.values.first.toString();
+    }
     final data = _responseData(response);
     return (response['message'] ?? data['message'] ?? response['error'] ??
         'Authentication failed (HTTP $statusCode).').toString();
@@ -315,33 +447,25 @@ class ApiService {
   }) async {
     _jwtToken = null;
     _refreshToken = null;
-    if (authBaseUrl.trim().isEmpty) {
-      return {
-        'success': false,
-        'message': 'Authentication server is not configured. Set AUTH_API_BASE_URL to your Spring backend.',
-      };
-    }
-    try {
-      final cleanEmail = email.trim();
-      final response = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/login'),
-        headers: _getHeaders(),
-        body: jsonEncode({
-          'identifier': cleanEmail,
-          'loginMethod': loginMethod,
-          if (loginMethod == 'PASSWORD') 'password': password,
-          if (loginMethod == 'PIN') 'pin': pin,
-          'userType': 'CUSTOMER',
-          'deviceId': _deviceId,
-          'deviceName': 'Tranzfa mobile app',
-        }),
-      ).timeout(const Duration(seconds: 15));
-
-      final body = _decodeObject(response.body);
-      final data = _responseData(body);
-
-      if (response.statusCode == 200) {
-        final accessToken = (data['accessToken'] ?? data['access_token'] ?? data['token'])?.toString();
+    final cleanEmail = email.trim();
+    return _postAuthJson(
+      path: '/api/v1/auth/login',
+      payload: {
+        'identifier': cleanEmail,
+        'loginMethod': loginMethod,
+        if (loginMethod == 'PASSWORD') 'password': password,
+        if (loginMethod == 'PIN') 'pin': pin,
+        'userType': 'CUSTOMER',
+        'deviceId': _deviceId,
+        'deviceName': 'Tranzfa mobile app',
+      },
+      actionPrefix: 'Could not reach the authentication service.',
+      unconfiguredMessage:
+          'Authentication server is not configured. Set AUTH_API_BASE_URL to your Spring backend.',
+      onSuccess: (body) {
+        final data = _responseData(body);
+        final accessToken =
+            (data['accessToken'] ?? data['access_token'] ?? data['token'])?.toString();
         final requiresOtp = data['requiresOtp'] == true || data['requireOtp'] == true;
         if (accessToken != null && accessToken.isNotEmpty) {
           _jwtToken = accessToken;
@@ -362,19 +486,8 @@ class ApiService {
           'success': false,
           'message': data['message'] ?? body['message'] ?? 'Authentication service returned no access token.',
         };
-      } else {
-        return {
-          'success': false,
-          'message': _errorMessage(body, response.statusCode),
-        };
-      }
-    } catch (e) {
-      if (kDebugMode) debugPrint('ApiService loginFactor1 failed.');
-      return {
-        'success': false,
-        'message': 'Could not reach the authentication service. Check the server address and your connection.',
-      };
-    }
+      },
+    );
   }
 
   // ------------------------------------------------------------------
@@ -384,22 +497,18 @@ class ApiService {
     required String email,
     required String otp,
   }) async {
-    try {
-      var response = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/otp/verify'),
-        headers: _getHeaders(),
-        body: jsonEncode({
-          'identifier': email.trim(),
-          'otpCode': otp.trim(),
-          'purpose': 'LOGIN_2FA',
-          'deviceId': _deviceId,
-          'deviceName': 'Tranzfa mobile app',
-        }),
-      ).timeout(const Duration(seconds: 15));
-
-      final body = _decodeObject(response.body);
-      final data = _responseData(body);
-      if (response.statusCode == 200) {
+    return _postAuthJson(
+      path: '/api/v1/auth/otp/verify',
+      payload: {
+        'identifier': email.trim(),
+        'otpCode': otp.trim(),
+        'purpose': 'LOGIN_2FA',
+        'deviceId': _deviceId,
+        'deviceName': 'Tranzfa mobile app',
+      },
+      actionPrefix: 'Could not verify the code.',
+      onSuccess: (body) {
+        final data = _responseData(body);
         final verified = data['verified'] == true || data['success'] == true;
         final authTokens = data['authTokens'];
         final accessToken = authTokens is Map<String, dynamic>
@@ -421,12 +530,8 @@ class ApiService {
           'success': false,
           'message': data['message'] ?? body['message'] ?? 'The OTP response did not include an access token.',
         };
-      }
-      return {'success': false, 'message': _errorMessage(body, response.statusCode)};
-    } catch (e) {
-      if (kDebugMode) debugPrint('ApiService verifyFactor2Otp failed.');
-      return {'success': false, 'message': 'Could not verify the code. Check your connection and try again.'};
-    }
+      },
+    );
   }
 
   // ------------------------------------------------------------------
@@ -436,23 +541,15 @@ class ApiService {
     required String pin,
     String userId = '',
   }) async {
-    try {
-      final response = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/pin/verify'),
-        headers: _getHeaders(),
-        body: jsonEncode({'pin': pin, 'userId': userId}),
-      ).timeout(const Duration(seconds: 6));
-
-      if (response.statusCode == 200) {
-        return {'success': true, 'message': 'Transaction PIN verified.'};
-      } else {
-        final data = _decodeObject(response.body);
-        return {'success': false, 'message': _errorMessage(data, response.statusCode)};
-      }
-    } catch (e) {
-      if (kDebugMode) debugPrint('ApiService verifyFactor3Pin failed.');
-      return {'success': false, 'message': 'Could not verify your PIN. Check your connection and try again.'};
-    }
+    return _postAuthJson(
+      path: '/api/v1/auth/pin/verify',
+      payload: {'pin': pin, 'userId': userId},
+      actionPrefix: 'Could not verify your PIN.',
+      onSuccess: (_) => {
+        'success': true,
+        'message': 'Transaction PIN verified.',
+      },
+    );
   }
 
   // ------------------------------------------------------------------
@@ -892,86 +989,64 @@ class ApiService {
     String purpose = 'REGISTRATION',
     String channel = 'SMS',
   }) async {
-    if (!hasAuthBackend) {
-      return {'success': false, 'message': 'Authentication server is not configured.'};
-    }
-    try {
-      final response = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/resend-otp'),
-        headers: _getHeaders(),
-        body: jsonEncode({
-          'identifier': identifier.trim(),
-          'purpose': purpose,
-          'channel': channel,
-        }),
-      ).timeout(const Duration(seconds: 15));
-      final body = _decodeObject(response.body);
-      if (response.statusCode == 200) {
-        return {'success': true, 'message': body['message'] ?? 'Code resent.'};
-      }
-      return {'success': false, 'message': _errorMessage(body, response.statusCode)};
-    } catch (_) {
-      return {'success': false, 'message': 'Unable to resend verification code.'};
-    }
+    return _postAuthJson(
+      path: '/api/v1/auth/resend-otp',
+      payload: {
+        'identifier': identifier.trim(),
+        'purpose': purpose,
+        'channel': channel,
+      },
+      actionPrefix: 'Unable to resend verification code.',
+      onSuccess: (body) => {
+        'success': true,
+        'message': body['message'] ?? 'Code resent.',
+      },
+    );
   }
 
   static Future<Map<String, dynamic>> forgotPassword({
     required String identifier,
     String channel = 'SMS',
   }) async {
-    if (!hasAuthBackend) {
-      return {'success': false, 'message': 'Authentication server is not configured.'};
-    }
-    try {
-      final response = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/password/forgot'),
-        headers: _getHeaders(),
-        body: jsonEncode({
-          'identifier': identifier.trim(),
-          'channel': channel.toUpperCase(),
-        }),
-      ).timeout(const Duration(seconds: 15));
-      final body = _decodeObject(response.body);
-      if (response.statusCode == 200) {
-        return {'success': true, 'message': body['message'] ?? 'Verification code dispatched.'};
-      }
-      return {'success': false, 'message': _errorMessage(body, response.statusCode)};
-    } catch (_) {
-      return {'success': false, 'message': 'Could not send reset code. Check your connection.'};
-    }
+    return _postAuthJson(
+      path: '/api/v1/auth/password/forgot',
+      payload: {
+        'identifier': identifier.trim(),
+        'channel': channel.toUpperCase(),
+      },
+      actionPrefix: 'Could not send reset code.',
+      onSuccess: (body) => {
+        'success': true,
+        'message': body['message'] ?? 'Verification code dispatched.',
+      },
+    );
   }
 
   static Future<Map<String, dynamic>> verifyPasswordResetOtp({
     required String identifier,
     required String otp,
   }) async {
-    if (!hasAuthBackend) {
-      return {'success': false, 'message': 'Authentication server is not configured.'};
-    }
-    try {
-      final response = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/otp/verify'),
-        headers: _getHeaders(),
-        body: jsonEncode({
-          'identifier': identifier.trim(),
-          'otpCode': otp.trim(),
-          'purpose': 'PASSWORD_RESET',
-          'deviceId': _deviceId,
-        }),
-      ).timeout(const Duration(seconds: 15));
-      final body = _decodeObject(response.body);
-      final data = _responseData(body);
-      if (response.statusCode == 200 && data['verified'] == true) {
-        return {
-          'success': true,
-          'verificationToken': data['verificationToken']?.toString(),
-          'message': data['message'] ?? body['message'] ?? 'Verified.',
-        };
-      }
-      return {'success': false, 'message': _errorMessage(body, response.statusCode)};
-    } catch (_) {
-      return {'success': false, 'message': 'Could not verify code. Check your connection.'};
-    }
+    return _postAuthJson(
+      path: '/api/v1/auth/otp/verify',
+      payload: {
+        'identifier': identifier.trim(),
+        'otpCode': otp.trim(),
+        'purpose': 'PASSWORD_RESET',
+        'deviceId': _deviceId,
+      },
+      actionPrefix: 'Could not verify code.',
+      onSuccess: (body) {
+        final data = _responseData(body);
+        if (data['verified'] == true) {
+          return {
+            'success': true,
+            'verificationToken': data['verificationToken']?.toString(),
+            'message': data['message'] ?? body['message'] ?? 'Verified.',
+          };
+        }
+        return {'success': false, 'message': _errorMessage(body, 200)};
+      },
+    );
   }
 
   static Future<Map<String, dynamic>> resetPassword({
@@ -980,28 +1055,20 @@ class ApiService {
     required String newPassword,
     required String confirmPassword,
   }) async {
-    if (!hasAuthBackend) {
-      return {'success': false, 'message': 'Authentication server is not configured.'};
-    }
-    try {
-      final response = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/password/reset'),
-        headers: _getHeaders(),
-        body: jsonEncode({
-          'identifier': identifier.trim(),
-          'verificationToken': verificationToken,
-          'newPassword': newPassword,
-          'confirmPassword': confirmPassword,
-        }),
-      ).timeout(const Duration(seconds: 15));
-      final body = _decodeObject(response.body);
-      if (response.statusCode == 200) {
-        return {'success': true, 'message': body['message'] ?? 'Password reset successfully.'};
-      }
-      return {'success': false, 'message': _errorMessage(body, response.statusCode)};
-    } catch (_) {
-      return {'success': false, 'message': 'Could not reset password. Check your connection.'};
-    }
+    return _postAuthJson(
+      path: '/api/v1/auth/password/reset',
+      payload: {
+        'identifier': identifier.trim(),
+        'verificationToken': verificationToken,
+        'newPassword': newPassword,
+        'confirmPassword': confirmPassword,
+      },
+      actionPrefix: 'Could not reset password.',
+      onSuccess: (body) => {
+        'success': true,
+        'message': body['message'] ?? 'Password reset successfully.',
+      },
+    );
   }
 
   static Future<Map<String, dynamic>> changePassword({
@@ -1009,27 +1076,22 @@ class ApiService {
     required String newPassword,
     required String confirmPassword,
   }) async {
-    if (!hasAuthBackend || _jwtToken == null) {
+    if (_jwtToken == null) {
       return {'success': false, 'message': 'Signed-in session is required.'};
     }
-    try {
-      final response = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/password/change'),
-        headers: _getHeaders(),
-        body: jsonEncode({
-          'currentPassword': currentPassword,
-          'newPassword': newPassword,
-          'confirmPassword': confirmPassword,
-        }),
-      ).timeout(const Duration(seconds: 15));
-      final body = _decodeObject(response.body);
-      if (response.statusCode == 200) {
-        return {'success': true, 'message': body['message'] ?? 'Password updated.'};
-      }
-      return {'success': false, 'message': _errorMessage(body, response.statusCode)};
-    } catch (_) {
-      return {'success': false, 'message': 'Could not change password. Check your connection.'};
-    }
+    return _postAuthJson(
+      path: '/api/v1/auth/password/change',
+      payload: {
+        'currentPassword': currentPassword,
+        'newPassword': newPassword,
+        'confirmPassword': confirmPassword,
+      },
+      actionPrefix: 'Could not change password.',
+      onSuccess: (body) => {
+        'success': true,
+        'message': body['message'] ?? 'Password updated.',
+      },
+    );
   }
 
   static Future<Map<String, dynamic>> setTransactionPin({
@@ -1040,11 +1102,13 @@ class ApiService {
       return {'success': false, 'message': 'Signed-in session is required.'};
     }
     try {
-      final response = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/pin/set'),
-        headers: _getHeaders(),
-        body: jsonEncode({'pin': pin, 'confirmPin': confirmPin}),
-      ).timeout(const Duration(seconds: 12));
+      final uri = Uri.parse('$authBaseUrl/api/v1/auth/pin/set');
+      final headers = _getHeaders();
+      final encodedBody = jsonEncode({'pin': pin, 'confirmPin': confirmPin});
+      final response = await (testAuthPostOverride != null
+              ? testAuthPostOverride!(uri, headers, encodedBody)
+              : http.post(uri, headers: headers, body: encodedBody))
+          .timeout(_authTimeout);
       final body = _decodeObject(response.body);
       if (response.statusCode == 200) {
         return {'success': true, 'message': body['message'] ?? 'Transaction PIN updated.'};
@@ -1053,6 +1117,42 @@ class ApiService {
     } catch (_) {
       return {'success': false, 'message': 'Could not update transaction PIN.'};
     }
+  }
+
+  static Future<Map<String, dynamic>> uploadKycDocument({
+    required String documentType,
+    required String documentNumber,
+    required String documentUrl,
+    String? documentBackUrl,
+    String? bvnOrNin,
+    String? dateOfBirth,
+  }) async {
+    if (!hasAuthBackend || _jwtToken == null) {
+      return {
+        'success': false,
+        'message': 'Sign in with a live account before uploading KYC documents.',
+      };
+    }
+    return _postAuthJson(
+      path: '/api/v1/auth/upload-document',
+      payload: {
+        'documentType': documentType,
+        'documentNumber': documentNumber.trim(),
+        'documentUrl': documentUrl,
+        if (documentBackUrl != null && documentBackUrl.isNotEmpty)
+          'documentBackUrl': documentBackUrl,
+        if (bvnOrNin != null && bvnOrNin.trim().isNotEmpty)
+          'bvnOrNin': bvnOrNin.trim(),
+        if (dateOfBirth != null && dateOfBirth.trim().isNotEmpty)
+          'dateOfBirth': dateOfBirth.trim(),
+      },
+      actionPrefix: 'Could not upload KYC document.',
+      onSuccess: (body) => {
+        'success': true,
+        'profile': _responseData(body),
+        'message': body['message'] ?? 'Document uploaded for verification.',
+      },
+    );
   }
 
   static Future<Map<String, dynamic>> updateProfile({
@@ -1122,40 +1222,61 @@ class ApiService {
       return {'success': false, 'message': 'Signed-in session is required.'};
     }
     try {
+      final existingDevices = await listPasskeyDevices();
+      for (final d in existingDevices) {
+        if (d['revokedAt'] == null &&
+            d['deviceId']?.toString() == _deviceId &&
+            (d['credentialId']?.toString().isNotEmpty ?? false)) {
+          await SecureVaultService.setCredentialId(d['credentialId'].toString());
+          return {'success': true, 'device': d, 'alreadyRegistered': true};
+        }
+      }
+
       final challengeRes = await http.post(
         Uri.parse('$authBaseUrl/api/v1/auth/passkey/register-challenge'),
         headers: _getHeaders(),
-      ).timeout(const Duration(seconds: 12));
-      final challengeBody = _decodeObject(challengeRes.body);
-      if (challengeRes.statusCode != 200) {
-        return {'success': false, 'message': _errorMessage(challengeBody, challengeRes.statusCode)};
+      ).timeout(_authTimeout);
+      final challengeBody = _tryDecodeObject(challengeRes.body);
+      if (challengeRes.statusCode != 200 || challengeBody == null) {
+        return _httpErrorResult(challengeRes, 'Could not start biometric registration.');
       }
       final challengeData = _responseData(challengeBody);
       final challenge = challengeData['challenge']?.toString() ?? '';
-      final credId = 'pk_${_deviceId.substring(0, 12)}';
-      final registerRes = await http.post(
-        Uri.parse('$authBaseUrl/api/v1/auth/passkey/register'),
-        headers: _getHeaders(),
-        body: jsonEncode({
-          'credentialId': credId,
-          'challenge': challenge,
-          'deviceId': _deviceId,
-          'deviceName': deviceName,
-          'clientDataJson': base64UrlEncode(utf8.encode(jsonEncode({
-            'type': 'webauthn.create',
+
+      String credId = SecureVaultService.credentialId;
+      for (int attempt = 0; attempt < 2; attempt++) {
+        final registerRes = await http.post(
+          Uri.parse('$authBaseUrl/api/v1/auth/passkey/register'),
+          headers: _getHeaders(),
+          body: jsonEncode({
+            'credentialId': credId,
             'challenge': challenge,
-            'origin': 'https://tranzfa.io',
-          }))),
-          'attestationObject': base64UrlEncode(utf8.encode('tranzfa-android-keystore')),
-        }),
-      ).timeout(const Duration(seconds: 12));
-      final regBody = _decodeObject(registerRes.body);
-      if (registerRes.statusCode == 200 || registerRes.statusCode == 201) {
-        return {'success': true, 'device': _responseData(regBody)};
+            'deviceId': _deviceId,
+            'deviceName': deviceName,
+            'clientDataJson': base64UrlEncode(utf8.encode(jsonEncode({
+              'type': 'webauthn.create',
+              'challenge': challenge,
+              'origin': 'https://tranzfa.io',
+            }))),
+            'attestationObject': base64UrlEncode(utf8.encode('tranzfa-android-keystore')),
+          }),
+        ).timeout(_authTimeout);
+        final regBody = _tryDecodeObject(registerRes.body);
+        if ((registerRes.statusCode == 200 || registerRes.statusCode == 201) &&
+            regBody != null) {
+          await SecureVaultService.setCredentialId(credId);
+          return {'success': true, 'device': _responseData(regBody)};
+        }
+        if (registerRes.statusCode == 409 && attempt == 0) {
+          credId =
+              'pk_${_deviceId.substring(0, 8)}_${SecurityService.generateSecureHex(4)}';
+          continue;
+        }
+        return _httpErrorResult(registerRes, 'Could not register biometric passkey.');
       }
-      return {'success': false, 'message': _errorMessage(regBody, registerRes.statusCode)};
-    } catch (_) {
       return {'success': false, 'message': 'Could not register biometric passkey.'};
+    } catch (e) {
+      return _exceptionErrorResult(e, 'Could not register biometric passkey.');
     }
   }
 
@@ -1183,19 +1304,20 @@ class ApiService {
     if (!hasAuthBackend) {
       return {'success': false, 'message': 'Authentication server is not configured.'};
     }
+    const actionPrefix = 'Biometric passkey sign-in failed.';
     try {
       final cleanId = identifier.trim();
       final chalRes = await http.post(
         Uri.parse('$authBaseUrl/api/v1/auth/passkey/login-challenge?identifier=${Uri.encodeQueryComponent(cleanId)}'),
         headers: _getHeaders(),
-      ).timeout(const Duration(seconds: 12));
-      final chalBody = _decodeObject(chalRes.body);
-      if (chalRes.statusCode != 200) {
-        return {'success': false, 'message': _errorMessage(chalBody, chalRes.statusCode)};
+      ).timeout(_authTimeout);
+      final chalBody = _tryDecodeObject(chalRes.body);
+      if (chalRes.statusCode != 200 || chalBody == null) {
+        return _httpErrorResult(chalRes, actionPrefix);
       }
       final chalData = _responseData(chalBody);
       final challenge = chalData['challenge']?.toString() ?? '';
-      final credId = 'pk_${_deviceId.substring(0, 12)}';
+      final credId = SecureVaultService.credentialId;
       final loginRes = await http.post(
         Uri.parse('$authBaseUrl/api/v1/auth/login'),
         headers: _getHeaders(),
@@ -1215,33 +1337,37 @@ class ApiService {
           'deviceId': _deviceId,
           'deviceName': 'Tranzfa mobile app',
         }),
-      ).timeout(const Duration(seconds: 15));
-      final body = _decodeObject(loginRes.body);
+      ).timeout(_authTimeout);
+      if (loginRes.statusCode != 200) {
+        return _httpErrorResult(loginRes, actionPrefix);
+      }
+      final body = _tryDecodeObject(loginRes.body);
+      if (body == null) {
+        return {'success': false, 'message': '$actionPrefix Server returned an unexpected response.'};
+      }
       final data = _responseData(body);
-      if (loginRes.statusCode == 200) {
-        final accessToken = (data['accessToken'] ?? data['access_token'] ?? data['token'])?.toString();
-        if (accessToken != null && accessToken.isNotEmpty) {
-          _jwtToken = accessToken;
-          _refreshToken = data['refreshToken']?.toString();
-          return {
-            'success': true,
-            'requireOtp': data['requiresOtp'] == true,
-            'user': data['user'],
-            'token': accessToken,
-          };
-        }
-        if (data['requiresOtp'] == true) {
-          return {
-            'success': true,
-            'requireOtp': true,
-            'otpRecipientMasked': data['otpRecipientMasked'],
-            'message': data['message'] ?? 'Verification code required.',
-          };
-        }
+      final accessToken = (data['accessToken'] ?? data['access_token'] ?? data['token'])?.toString();
+      if (accessToken != null && accessToken.isNotEmpty) {
+        _jwtToken = accessToken;
+        _refreshToken = data['refreshToken']?.toString();
+        return {
+          'success': true,
+          'requireOtp': data['requiresOtp'] == true,
+          'user': data['user'],
+          'token': accessToken,
+        };
+      }
+      if (data['requiresOtp'] == true) {
+        return {
+          'success': true,
+          'requireOtp': true,
+          'otpRecipientMasked': data['otpRecipientMasked'],
+          'message': data['message'] ?? 'Verification code required.',
+        };
       }
       return {'success': false, 'message': _errorMessage(body, loginRes.statusCode)};
-    } catch (_) {
-      return {'success': false, 'message': 'Biometric passkey sign-in failed.'};
+    } catch (e) {
+      return _exceptionErrorResult(e, actionPrefix);
     }
   }
 }

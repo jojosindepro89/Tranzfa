@@ -73,36 +73,37 @@ class _FxSwapModalState extends State<FxSwapModal> {
       await _fetchQuote();
       if (_activeQuote == null || !mounted) return;
     }
-    final pinController = TextEditingController();
     final enteredPin = await showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Authorize FX Conversion'),
-        content: TextField(
-          controller: pinController,
-          autofocus: true,
-          obscureText: true,
-          keyboardType: TextInputType.number,
-          maxLength: 4,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          decoration: const InputDecoration(
-            labelText: '4-Digit Transaction PIN',
+      builder: (ctx) => TranzfaTextControllerScope(
+        builder: (_, pinController) => AlertDialog(
+          title: const Text('Authorize FX Conversion'),
+          content: TextField(
+            controller: pinController,
+            autofocus: true,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            onSubmitted: (val) => Navigator.pop(ctx, val.trim()),
+            decoration: const InputDecoration(
+              labelText: '4-Digit Transaction PIN',
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, pinController.text.trim()),
+              child: const Text('Confirm'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, pinController.text.trim()),
-            child: const Text('Confirm'),
-          ),
-        ],
       ),
     );
-    pinController.dispose();
     if (!mounted || enteredPin == null || enteredPin.length != 4) return;
 
     setState(() => _isExecuting = true);

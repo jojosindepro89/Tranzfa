@@ -44,4 +44,20 @@ class NeonEnvBootstrapTest {
         assertThat(normalized.get("NEON_DATABASE_USER")).isEqualTo("explicit_user");
         assertThat(normalized.get("NEON_DATABASE_PASSWORD")).isEqualTo("explicit_pass");
     }
+
+    @Test
+    @DisplayName("Converts postgres:// scheme URL and preserves unpooled direct URL")
+    void convertsPostgresSchemeAndDirectUrl() {
+        Map<String, String> normalized = NeonEnvBootstrap.normalizeDatabaseVars(new java.util.LinkedHashMap<>(Map.of(
+                "NEON_DATABASE_URL", "postgres://user_one:pass_one@ep-pooler.aws.neon.tech/neondb?sslmode=require",
+                "NEON_DIRECT_DATABASE_URL", "postgresql://user_one:pass_one@ep-direct.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+        )));
+
+        assertThat(normalized.get("NEON_DATABASE_URL"))
+                .isEqualTo("jdbc:postgresql://ep-pooler.aws.neon.tech/neondb?sslmode=require");
+        assertThat(normalized.get("NEON_DATABASE_USER")).isEqualTo("user_one");
+        assertThat(normalized.get("NEON_DATABASE_PASSWORD")).isEqualTo("pass_one");
+        assertThat(normalized.get("NEON_DIRECT_DATABASE_URL"))
+                .isEqualTo("jdbc:postgresql://ep-direct.aws.neon.tech/neondb?sslmode=require");
+    }
 }

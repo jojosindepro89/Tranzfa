@@ -6,9 +6,9 @@ import '../services/ApiService.dart';
 import '../services/BankingService.dart';
 import '../services/BiometricService.dart';
 import '../services/PushNotificationService.dart';
-import '../services/SecurityService.dart';
 import '../theme/AppTheme.dart';
 import '../widgets/TranzfaAccountDetailsModal.dart';
+import '../widgets/TranzfaPinSetupModal.dart';
 import '../widgets/TranzfaUi.dart';
 import 'AiAssistantScreen.dart';
 import 'CardlessWithdrawalScreen.dart';
@@ -92,198 +92,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   void _showChangePinModal() {
-    final t = TranzfaTokens.of(context);
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        return TranzfaTextControllerScope(
-          builder: (_, pinController) => Container(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-              top: 20,
-              left: 20,
-              right: 20,
-            ),
-            decoration: BoxDecoration(
-              color: t.card,
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(28)),
-              border: Border(top: BorderSide(color: t.textAccent, width: 2)),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: t.border,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  'Change Transaction PIN',
-                  style: TextStyle(
-                    color: t.textPrimary,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Set a new 4-digit PIN for transfers, cards, and bills',
-                  style: TextStyle(color: t.textMuted, fontSize: 12),
-                ),
-                const SizedBox(height: 18),
-                Builder(
-                  builder: (builderCtx) {
-                    String confirmPin = '';
-                    bool isSaving = false;
-                    String? localError;
-                    return StatefulBuilder(
-                      builder: (modalCtx, setModalState) {
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            TextField(
-                              controller: pinController,
-                              obscureText: true,
-                              keyboardType: TextInputType.number,
-                              maxLength: 4,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                              ],
-                              style: TextStyle(
-                                color: t.textPrimary,
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                              ),
-                              decoration: const InputDecoration(
-                                labelText: 'New 4 Digit PIN',
-                                hintText: 'Avoid 1234 or repeated digits',
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              obscureText: true,
-                              keyboardType: TextInputType.number,
-                              maxLength: 4,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                              ],
-                              onChanged: (v) => confirmPin = v.trim(),
-                              style: TextStyle(
-                                color: t.textPrimary,
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                              ),
-                              decoration: const InputDecoration(
-                                labelText: 'Confirm 4 Digit PIN',
-                                hintText: 'Re-enter 4-digit PIN',
-                              ),
-                            ),
-                            if (localError != null) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                localError!,
-                                style: TextStyle(
-                                  fontFamily: 'Inter',
-                                  color: t.crimson,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 16),
-                            TranzfaPrimaryButton(
-                              label: 'Update PIN',
-                              isLoading: isSaving,
-                              onPressed: () async {
-                                final pin = pinController.text.trim();
-                                final confirm = confirmPin.isEmpty
-                                    ? pin
-                                    : confirmPin;
-                                if (pin.length != 4 ||
-                                    SecurityService.isWeakPin(pin)) {
-                                  setModalState(
-                                    () => localError =
-                                        'Choose a stronger 4-digit PIN (avoid repeated or sequential digits like 1234).',
-                                  );
-                                  return;
-                                }
-                                if (pin != confirm) {
-                                  setModalState(
-                                    () => localError =
-                                        'Transaction PIN entries do not match.',
-                                  );
-                                  return;
-                                }
-
-                                final bankService = Provider.of<BankingService>(
-                                  context,
-                                  listen: false,
-                                );
-                                if (ApiService.hasLiveSession) {
-                                  setModalState(() {
-                                    isSaving = true;
-                                    localError = null;
-                                  });
-                                  final res = await ApiService.setTransactionPin(
-                                    pin: pin,
-                                    confirmPin: confirm,
-                                  );
-                                  if (!mounted) return;
-                                  if (res['success'] != true) {
-                                    setModalState(() {
-                                      isSaving = false;
-                                      localError =
-                                          res['message']?.toString() ??
-                                              'Failed to update PIN.';
-                                    });
-                                    return;
-                                  }
-                                }
-
-                                final err = bankService.updateTransactionPin(
-                                  pin,
-                                );
-                                if (!ctx.mounted || !mounted) return;
-                                if (err == null) {
-                                  Navigator.pop(ctx);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Transaction PIN updated successfully!',
-                                      ),
-                                    ),
-                                  );
-                                } else {
-                                  setModalState(() {
-                                    isSaving = false;
-                                    localError = err;
-                                  });
-                                }
-                              },
-                            ),
-                          ],
-                        );
-                      },
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
+    showTranzfaPinSetupModal(context);
   }
 
   void _showChangePasswordModal() {
@@ -300,8 +109,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
-        return StatefulBuilder(
-          builder: (modalCtx, setModalState) {
+        return TranzfaModalDisposalScope(
+          onDispose: () {
+            currentController.dispose();
+            newController.dispose();
+            confirmController.dispose();
+          },
+          child: StatefulBuilder(
+            builder: (modalCtx, setModalState) {
             return Padding(
               padding: EdgeInsets.only(
                 bottom: MediaQuery.of(ctx).viewInsets.bottom,
@@ -471,13 +286,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             );
           },
+        ),
         );
       },
-    ).whenComplete(() {
-      currentController.dispose();
-      newController.dispose();
-      confirmController.dispose();
-    });
+    );
   }
 
   Future<void> _toggleBiometrics(bool enabled) async {
@@ -1124,7 +936,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             if (!mounted) return;
                             navigator.pushAndRemoveUntil(
                               MaterialPageRoute(
-                                builder: (_) => const LoginScreen(),
+                                builder: (_) => LoginScreen(
+                                  allowBackToOnboarding:
+                                      bankService.hasRegisteredAccount,
+                                  autoPromptBiometrics: false,
+                                ),
                               ),
                               (route) => false,
                             );

@@ -3,6 +3,7 @@ package io.tranzfa.core.auth.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -47,8 +48,22 @@ public class PersonalDetailsRequest {
     @Schema(description = "Date of Birth (YYYY-MM-DD)", example = "1998-05-12")
     private String dateOfBirth;
 
-    @Schema(description = "11-digit Bank Verification Number (BVN) or National Identity Number (NIN)", example = "22233344455")
+    @NotBlank(message = "BVN is required")
+    @Pattern(regexp = "^\\d{11}$", message = "BVN must be an 11-digit number")
+    @Schema(description = "Compulsory 11-digit Nigerian Bank Verification Number (BVN)", example = "22233344455")
     private String bvnOrNin;
+
+    @Schema(description = "Optional Nigerian ID type (NATIONAL_ID, PASSPORT, DRIVERS_LICENSE, VOTERS_CARD)", example = "NATIONAL_ID")
+    private String documentType;
+
+    @Schema(description = "Optional government ID number")
+    private String documentNumber;
+
+    @Schema(description = "Optional front ID document image (URL or Base64 data URI)")
+    private String documentUrl;
+
+    @Schema(description = "Optional back ID document image (URL or Base64 data URI)")
+    private String documentBackUrl;
 
     @Schema(description = "Temporary verification token from phone OTP step")
     private String verificationToken;

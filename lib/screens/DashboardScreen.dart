@@ -3,10 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:provider/provider.dart';
 import '../models/BankingModels.dart';
+import '../services/ApiService.dart';
 import '../services/BankingService.dart';
 import '../services/VtuService.dart';
 import '../theme/AppTheme.dart';
 import '../widgets/TranzfaAccountDetailsModal.dart';
+import '../widgets/TranzfaPinSetupModal.dart';
 import '../widgets/TranzfaQuickLinkLogos.dart';
 import '../widgets/TranzfaRequestMoneyModal.dart';
 import '../widgets/TranzfaUi.dart';
@@ -36,6 +38,29 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   bool? _localBalanceOverride;
   bool _accountInfoExpanded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _promptPinSetupIfNeeded();
+    });
+  }
+
+  Future<void> _promptPinSetupIfNeeded() async {
+    if (!mounted) return;
+    final bankService = Provider.of<BankingService>(context, listen: false);
+    if (!bankService.isLoggedIn ||
+        bankService.isDemoSession ||
+        bankService.isPinSet ||
+        bankService.pinPromptShownThisSession ||
+        bankService.requiresResumeUnlock ||
+        !ApiService.hasLiveSession) {
+      return;
+    }
+    bankService.markPinPromptShown();
+    await showTranzfaPinSetupModal(context, isInitialSetup: true);
+  }
 
   String _formatAmount(double amount) {
     final parts = amount.toStringAsFixed(2).split('.');

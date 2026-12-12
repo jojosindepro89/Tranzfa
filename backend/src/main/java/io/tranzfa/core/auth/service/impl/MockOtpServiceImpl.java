@@ -22,7 +22,7 @@ import java.time.temporal.ChronoUnit;
 @Service
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "app.otp.mock-mode", havingValue = "true")
-@Profile("local")
+@Profile({"local", "neon"})
 public class MockOtpServiceImpl implements OtpService {
 
     public static final String DEFAULT_MOCK_OTP = "123456";

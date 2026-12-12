@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="025-kyc-bvn-dob-documents" author="tranzfa">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <columnExists tableName="customers" columnName="bvn_masked"/>
+            </not>
+        </preConditions>
+
+        <comment>Store mandatory Nigerian BVN, DOB, and full KYC document uploads for deferred CBS onboarding</comment>
+
+        <addColumn tableName="customers">
+            <column name="date_of_birth" type="VARCHAR(16)"/>
+            <column name="bvn_masked" type="VARCHAR(32)"/>
+        </addColumn>
+
+        <modifyDataType tableName="kyc_verifications" columnName="document_url" newDataType="TEXT"/>
+
+        <addColumn tableName="kyc_verifications">
+            <column name="document_back_url" type="TEXT"/>
+            <column name="document_number" type="VARCHAR(64)"/>
+            <column name="date_of_birth" type="VARCHAR(16)"/>
+        </addColumn>
+    </changeSet>
+
+</databaseChangeLog>

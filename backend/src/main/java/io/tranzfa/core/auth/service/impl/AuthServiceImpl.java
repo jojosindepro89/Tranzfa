@@ -173,6 +173,12 @@ public class AuthServiceImpl implements AuthService {
     public AuthTokenResponse registerPersonalDetails(PersonalDetailsRequest request) {
         String phone = request.getPhone().trim();
         String email = request.getEmail().trim().toLowerCase();
+        String bvn = StringUtils.trimToEmpty(request.getBvnOrNin());
+        if (!bvn.matches("^\\d{11}$")) {
+            throw new ValidationException("A valid 11-digit Bank Verification Number (BVN) is required.");
+        }
+        String dob = StringUtils.trimToNull(request.getDateOfBirth());
+        String bvnMasked = mask11Digits(bvn);
 
         if (request.getVerificationToken() != null && !request.getVerificationToken().isBlank()) {
             jwtTokenProvider.validateVerificationToken(request.getVerificationToken(), phone);
@@ -199,8 +205,7 @@ public class AuthServiceImpl implements AuthService {
                         || (orebanProperties != null && StringUtils.isNotBlank(orebanProperties.baseUrl()))));
 
         // Never elevate tier prior to verified identity check with CBS.
-        boolean hasBvnOrNin = StringUtils.isNotBlank(request.getBvnOrNin());
-        KycTier initialTier = (shouldProvisionAccountNow && hasBvnOrNin) ? KycTier.TIER_2 : KycTier.TIER_1;
+        KycTier initialTier = shouldProvisionAccountNow ? KycTier.TIER_2 : KycTier.TIER_1;
 
         // 2. Create Customer Profile
         Customer customer = Customer.builder()
@@ -210,6 +215,8 @@ public class AuthServiceImpl implements AuthService {
                 .lastName(request.getLastName().trim())
                 .email(email)
                 .phone(phone)
+                .dateOfBirth(dob)
+                .bvnMasked(bvnMasked)
                 .kycTier(initialTier)
                 .marketingOptIn(request.isMarketingOptIn())
                 .build();
@@ -223,21 +230,47 @@ public class AuthServiceImpl implements AuthService {
                 .build();
         passwordCredentialRepository.save(passwordCredential);
 
-        // 4. Provision bank account immediately only when CBS account opening is enabled & configured.
+        // 4. Always store BVN (+ any uploaded Nigerian ID document) for future CBS verification
+        String normalizedDocType = normalizeNigerianDocType(request.getDocumentType());
+        String docNumber = StringUtils.trimToNull(request.getDocumentNumber());
+        String docUrl = StringUtils.trimToNull(request.getDocumentUrl());
+        String docBackUrl = StringUtils.trimToNull(request.getDocumentBackUrl());
+        String ninMasked = ("NATIONAL_ID".equals(normalizedDocType) && docNumber != null && docNumber.matches("^\\d{11}$"))
+                ? mask11Digits(docNumber)
+                : null;
+
+        if (!shouldProvisionAccountNow || StringUtils.isNotBlank(docUrl) || StringUtils.isNotBlank(normalizedDocType)) {
+            KycVerification kycRecord = KycVerification.builder()
+                    .customer(savedCustomer)
+                    .tierLevel(docUrl != null ? 3 : 2)
+                    .bvnMasked(bvnMasked)
+                    .ninMasked(ninMasked)
+                    .documentType(normalizedDocType)
+                    .documentNumber(docNumber)
+                    .documentUrl(docUrl)
+                    .documentBackUrl(docBackUrl)
+                    .dateOfBirth(dob)
+                    .status(docUrl != null ? "PENDING_REVIEW" : "BVN_CAPTURED")
+                    .externalVerificationId("v_kyc_" + CodeGenerationUtil.generateNumericString(8))
+                    .build();
+            kycVerificationRepository.save(kycRecord);
+        }
+
+        // 5. Provision bank account immediately only when CBS account opening is enabled & configured.
         if (shouldProvisionAccountNow) {
             accountService.createAccount(
                     savedCustomer,
-                    request.getDateOfBirth(),
-                    request.getBvnOrNin());
+                    dob,
+                    bvn);
             log.info("Customer onboarding and NUBAN allocation completed through configured banking provider.");
         } else {
-            log.info("Customer registered cleanly without CBS account allocation (CBS account opening deferred).");
+            log.info("Customer registered with compulsory BVN stored (CBS account opening deferred).");
         }
 
         AuthTokenResponse tokens = authHelper.issueTokensAndCreateSession(savedIdentity, null, null, null, null);
         customerNotificationService.publish(savedIdentity, "Welcome to Tranzfa", "Your Tranzfa security profile is ready.", "security");
         auditService.record(savedIdentity.getId(), "CUSTOMER_REGISTERED", "IDENTITY", savedIdentity.getPublicId(),
-                "Registered profile; cbsAccountOpened=" + shouldProvisionAccountNow);
+                "Registered profile with compulsory BVN; cbsAccountOpened=" + shouldProvisionAccountNow);
         return tokens;
     }
 
@@ -247,18 +280,70 @@ public class AuthServiceImpl implements AuthService {
         Customer customer = customerRepository.findByIdentityId(identity.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Customer profile not found."));
 
+        String normalizedDocType = normalizeNigerianDocType(request.getDocumentType());
+        if (normalizedDocType == null) {
+            throw new ValidationException("Select a valid Nigerian ID type (NIN, Passport, Driver's License, or Voter's Card).");
+        }
+        String docNumber = StringUtils.trimToNull(request.getDocumentNumber());
+        String docUrl = StringUtils.trimToNull(request.getDocumentUrl());
+        if (docUrl == null) {
+            throw new ValidationException("Document front image or file is required.");
+        }
+        String bvnInput = StringUtils.trimToNull(request.getBvnOrNin());
+        String bvnMasked = customer.getBvnMasked();
+        if (bvnInput != null && bvnInput.matches("^\\d{11}$")) {
+            bvnMasked = mask11Digits(bvnInput);
+            customer.setBvnMasked(bvnMasked);
+        }
+        String dob = StringUtils.firstNonBlank(StringUtils.trimToNull(request.getDateOfBirth()), customer.getDateOfBirth());
+        if (dob != null && customer.getDateOfBirth() == null) {
+            customer.setDateOfBirth(dob);
+        }
+        customerRepository.save(customer);
+
+        String ninMasked = ("NATIONAL_ID".equals(normalizedDocType) && docNumber != null && docNumber.matches("^\\d{11}$"))
+                ? mask11Digits(docNumber)
+                : null;
+
         KycVerification kyc = KycVerification.builder()
                 .customer(customer)
                 .tierLevel(3)
-                .documentType(request.getDocumentType())
-                .documentUrl(request.getDocumentUrl())
+                .bvnMasked(bvnMasked)
+                .ninMasked(ninMasked)
+                .documentType(normalizedDocType)
+                .documentNumber(docNumber)
+                .documentUrl(docUrl)
+                .documentBackUrl(StringUtils.trimToNull(request.getDocumentBackUrl()))
+                .dateOfBirth(dob)
                 .status("PENDING_REVIEW")
                 .externalVerificationId("v_doc_" + CodeGenerationUtil.generateNumericString(8))
                 .build();
         kycVerificationRepository.save(kyc);
 
-        log.info("Customer ID {} submitted KYC Tier 3 document for verification. Status: PENDING_REVIEW.", customer.getId());
+        log.info("Customer ID {} submitted KYC document (type={}) for CBS verification. Status: PENDING_REVIEW.",
+                customer.getId(), normalizedDocType);
         return authHelper.buildUserProfile(identity);
+    }
+
+    private String mask11Digits(String value) {
+        if (value == null || value.length() < 6) {
+            return "***********";
+        }
+        return value.substring(0, 3) + "*****" + value.substring(value.length() - 3);
+    }
+
+    private String normalizeNigerianDocType(String rawType) {
+        if (StringUtils.isBlank(rawType)) {
+            return null;
+        }
+        String normalized = rawType.trim().toUpperCase().replace("'", "").replace(" ", "_").replace("-", "_");
+        return switch (normalized) {
+            case "NIN", "NATIONAL_ID", "NIN_SLIP" -> "NATIONAL_ID";
+            case "PASSPORT", "INTERNATIONAL_PASSPORT" -> "PASSPORT";
+            case "DRIVER_LICENSE", "DRIVERS_LICENSE" -> "DRIVERS_LICENSE";
+            case "VOTER_CARD", "VOTERS_CARD", "PVC" -> "VOTERS_CARD";
+            default -> normalized;
+        };
     }
 
     @Override

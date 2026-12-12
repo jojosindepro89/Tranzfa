@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/BankingModels.dart';
 import 'ApiService.dart';
 import 'CoreBankingService.dart';
+import 'SecureVaultService.dart';
 import 'SecurityService.dart';
 
 enum AppThemePreference { system, dark, light }
@@ -37,6 +38,10 @@ class BankingService extends ChangeNotifier {
   bool _suppressLifecycleLock = false;
   bool _isDemoSession = false;
   bool _hasProvisionedBankAccount = false;
+  bool _hasRegisteredAccount = SecureVaultService.hasAccount;
+  String _savedIdentifier = SecureVaultService.savedIdentifier;
+  bool _isPinSet = SecureVaultService.isPinSet;
+  bool _pinPromptShownThisSession = false;
   String _userFullName = '';
   String _userFirstName = '';
   String _userTag = '';
@@ -59,7 +64,7 @@ class BankingService extends ChangeNotifier {
   late String _transactionPinHash = SecurityService.hashSecret('1234', _secretSalt);
   final AuthRateLimiter loginRateLimiter = AuthRateLimiter(maxAttempts: 5);
   final AuthRateLimiter pinRateLimiter = AuthRateLimiter(maxAttempts: 5);
-  bool _biometricsEnabled = true;
+  bool _biometricsEnabled = SecureVaultService.biometricsEnabled;
   bool _softTokenEnabled = true;
   bool _hideBalancesByDefault = false;
   double _dailyTransferLimit = 5000000.0;
@@ -129,6 +134,49 @@ class BankingService extends ChangeNotifier {
   bool get suppressLifecycleLock => _suppressLifecycleLock;
   bool get isDemoSession => _isDemoSession;
   bool get hasProvisionedBankAccount => _hasProvisionedBankAccount || _isDemoSession;
+  bool get hasRegisteredAccount => _hasRegisteredAccount;
+  String get savedIdentifier => _savedIdentifier;
+  bool get isPinSet => _isPinSet;
+  bool get pinPromptShownThisSession => _pinPromptShownThisSession;
+
+  void markPinPromptShown() {
+    _pinPromptShownThisSession = true;
+  }
+
+  void markServerPinSet(bool value) {
+    _isPinSet = value;
+    SecureVaultService.setPinSet(value);
+    notifyListeners();
+  }
+
+  Future<void> rememberAuthenticatedAccount({
+    required String identifier,
+    required String fullName,
+    String? password,
+    bool biometricsEnabled = true,
+    bool? isPinSet,
+  }) async {
+    _hasRegisteredAccount = true;
+    _savedIdentifier = identifier.trim();
+    _biometricsEnabled = biometricsEnabled;
+    if (isPinSet != null) _isPinSet = isPinSet;
+    await SecureVaultService.saveRegisteredAccount(
+      identifier: _savedIdentifier,
+      fullName: fullName,
+      password: password,
+      biometricsEnabled: biometricsEnabled,
+      isPinSet: _isPinSet,
+    );
+    notifyListeners();
+  }
+
+  Future<void> forgetSavedAccount() async {
+    _hasRegisteredAccount = false;
+    _savedIdentifier = '';
+    _isPinSet = false;
+    await SecureVaultService.clearSavedAccount();
+    notifyListeners();
+  }
 
   void setSuppressLifecycleLock(bool value) {
     _suppressLifecycleLock = value;
@@ -254,6 +302,7 @@ class BankingService extends ChangeNotifier {
 
   void setBiometricsEnabled(bool enabled) {
     _biometricsEnabled = enabled;
+    SecureVaultService.setBiometricsEnabled(enabled);
     notifyListeners();
   }
 
@@ -273,6 +322,8 @@ class BankingService extends ChangeNotifier {
       return 'Choose a stronger 4-digit PIN (avoid repeated or sequential digits like 1234).';
     }
     _transactionPinHash = SecurityService.hashSecret(trimmed, _secretSalt);
+    _isPinSet = true;
+    SecureVaultService.setPinSet(true);
     pinRateLimiter.recordSuccess();
     notifyListeners();
     return null;
@@ -1287,7 +1338,15 @@ class BankingService extends ChangeNotifier {
         : '@${_userFullName.toLowerCase().replaceAll(' ', '')}';
     _isDemoSession = profile['customerId']?.toString() == 'demo001' ||
         (_userEmail.toLowerCase() == 'demo@tranzfa.test');
+    final rawPinSet = profile.containsKey('isPinSet')
+        ? profile['isPinSet']
+        : profile['pinSet'];
+    if (rawPinSet != null) {
+      _isPinSet = rawPinSet == true;
+      SecureVaultService.setPinSet(_isPinSet);
+    }
     if (!_isDemoSession) {
+      _hasRegisteredAccount = true;
       _transactions.removeWhere((tx) => tx.id.startsWith('TRX-901'));
     }
 
@@ -1497,6 +1556,7 @@ class BankingService extends ChangeNotifier {
     _suppressLifecycleLock = false;
     _isDemoSession = false;
     _hasProvisionedBankAccount = false;
+    _pinPromptShownThisSession = false;
     _userFullName = '';
     _userFirstName = '';
     _userTag = '';
@@ -1547,6 +1607,7 @@ class BankingService extends ChangeNotifier {
     required String recipientName,
     required double amount,
     String? narration,
+    String? transactionPin,
   }) async {
     return CoreBankingService.executeInterbankTransfer(
       accountNumber: accountNumber,
@@ -1555,6 +1616,7 @@ class BankingService extends ChangeNotifier {
       recipientName: recipientName,
       amount: amount,
       narration: narration,
+      transactionPin: transactionPin,
     );
   }
 
@@ -1568,6 +1630,7 @@ class BankingService extends ChangeNotifier {
     String? sourceAccountId,
     String? destinationAccountId,
     String? narration,
+    String? transactionPin,
   }) async {
     if (amount <= 0 || !amount.isFinite) {
       return TransferExecutionResult(
@@ -1594,6 +1657,7 @@ class BankingService extends ChangeNotifier {
         recipientName: recipientName,
         amount: amount,
         narration: narration,
+        transactionPin: transactionPin,
       );
     }
 
@@ -1605,6 +1669,7 @@ class BankingService extends ChangeNotifier {
         recipientName: recipientName,
         amount: amount,
         narration: narration,
+        transactionPin: transactionPin,
       );
     }
 

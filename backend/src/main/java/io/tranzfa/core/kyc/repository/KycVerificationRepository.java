@@ -13,4 +13,6 @@ public interface KycVerificationRepository extends JpaRepository<KycVerification
     List<KycVerification> findAllByCustomerId(Long customerId);
 
     Optional<KycVerification> findTopByCustomerIdOrderByTierLevelDesc(Long customerId);
+
+    Optional<KycVerification> findTopByCustomerIdOrderByCreatedOnDesc(Long customerId);
 }

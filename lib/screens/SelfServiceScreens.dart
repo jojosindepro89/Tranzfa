@@ -43,8 +43,13 @@ class _BeneficiariesScreenState extends State<BeneficiariesScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         final t = TranzfaTokens.of(ctx);
-        return StatefulBuilder(
-          builder: (ctx, setModal) => Container(
+        return TranzfaModalDisposalScope(
+          onDispose: () {
+            nameController.dispose();
+            acctController.dispose();
+          },
+          child: StatefulBuilder(
+            builder: (ctx, setModal) => Container(
             padding: EdgeInsets.fromLTRB(
               20,
               18,
@@ -131,12 +136,10 @@ class _BeneficiariesScreenState extends State<BeneficiariesScreen> {
               ],
             ),
           ),
+        ),
         );
       },
-    ).whenComplete(() {
-      nameController.dispose();
-      acctController.dispose();
-    });
+    );
   }
 
   @override
@@ -266,8 +269,14 @@ class StandingInstructionsScreen extends StatelessWidget {
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         final t = TranzfaTokens.of(ctx);
-        return StatefulBuilder(
-          builder: (ctx, setModal) => Container(
+        return TranzfaModalDisposalScope(
+          onDispose: () {
+            nameController.dispose();
+            acctController.dispose();
+            amtController.dispose();
+          },
+          child: StatefulBuilder(
+            builder: (ctx, setModal) => Container(
             padding: EdgeInsets.fromLTRB(
               20,
               18,
@@ -357,13 +366,10 @@ class StandingInstructionsScreen extends StatelessWidget {
               ],
             ),
           ),
+        ),
         );
       },
-    ).whenComplete(() {
-      nameController.dispose();
-      acctController.dispose();
-      amtController.dispose();
-    });
+    );
   }
 
   @override

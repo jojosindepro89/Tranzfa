@@ -7,10 +7,23 @@ import 'package:tranzfa_bank/screens/ForgotPasswordScreen.dart';
 import 'package:tranzfa_bank/screens/LoginScreen.dart';
 import 'package:tranzfa_bank/screens/OnboardingScreen.dart';
 import 'package:tranzfa_bank/screens/SendMoneyScreen.dart';
+import 'package:tranzfa_bank/screens/SignupFlowScreen.dart';
 import 'package:tranzfa_bank/services/BankingService.dart';
 import 'package:tranzfa_bank/services/BiometricService.dart';
+import 'package:tranzfa_bank/services/SecureVaultService.dart';
 
 void main() {
+  setUp(() {
+    SecureVaultService.resetForTest();
+    BiometricService.testAuthenticateOverride = null;
+    BiometricService.testCanAuthenticateOverride = null;
+  });
+
+  tearDown(() {
+    SecureVaultService.resetForTest();
+    BiometricService.testAuthenticateOverride = null;
+    BiometricService.testCanAuthenticateOverride = null;
+  });
   testWidgets(
     'TranzfaApp launches with full-page 3s auto-sliding OnboardingScreen, clean LoginScreen, and Forgot Password',
     (WidgetTester tester) async {
@@ -73,7 +86,7 @@ void main() {
   );
 
   testWidgets(
-    'Minimizing pauses with biometric/password overlay to resume where stopped; complete exit logs out',
+    'Returning from background removes Session Paused and pops biometrics automatically; cancelled fallback allows password unlock and detached returns to LoginScreen',
     (WidgetTester tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -120,7 +133,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Minimize app -> requires biometric or password unlock while keeping route/input intact
+      // Minimize app -> coming back automatically prompts biometrics without Session Paused
+      var biometricPrompts = 0;
+      BiometricService.testCanAuthenticateOverride = () async => true;
+      BiometricService.testAuthenticateOverride = (_) async {
+        biometricPrompts++;
+        return true;
+      };
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -130,25 +149,15 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
 
-      expect(bankService.isLoggedIn, isTrue);
-      expect(bankService.requiresResumeUnlock, isTrue);
-      expect(find.text('Session Paused'), findsOneWidget);
-      expect(find.text('Unlock with Biometrics'), findsOneWidget);
-      expect(find.text('Continue with Password'), findsOneWidget);
-
-      // Unlock with biometrics and verify user continues right where they stopped
-      BiometricService.testAuthenticateOverride = (_) async => true;
-      addTearDown(() => BiometricService.testAuthenticateOverride = null);
-      await tester.tap(find.byKey(const Key('resumeUnlockBiometricsBtn')));
-      await tester.pumpAndSettle();
-
+      expect(biometricPrompts, 1);
       expect(bankService.isLoggedIn, isTrue);
       expect(bankService.requiresResumeUnlock, isFalse);
       expect(find.text('Session Paused'), findsNothing);
       expect(find.byType(SendMoneyScreen), findsOneWidget);
       expect(find.text('42500'), findsOneWidget);
 
-      // Minimize again and unlock using account password
+      // Minimize again and simulate cancelling auto-biometrics -> fallback password unlock works cleanly
+      BiometricService.testAuthenticateOverride = (_) async => false;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -159,6 +168,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(bankService.requiresResumeUnlock, isTrue);
+      expect(find.text('Session Paused'), findsNothing);
       await tester.enterText(
         find.byKey(const Key('resumeUnlockPasswordField')),
         'DemoPass123!',
@@ -169,12 +179,11 @@ void main() {
       expect(bankService.requiresResumeUnlock, isFalse);
       expect(find.byType(SendMoneyScreen), findsOneWidget);
 
-      // Complete exit clears active session so reopening does not resume where stopped
+      // Complete exit clears active session so reopening returns to LoginScreen
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
-      // Simulate reopening the app after complete exit (frames re-enable on resumed)
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
 
@@ -183,6 +192,62 @@ void main() {
       expect(find.text('Session Paused'), findsNothing);
       expect(find.byType(SendMoneyScreen), findsNothing);
       expect(find.byType(LoginScreen), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Registered user skips Onboarding directly to LoginScreen with saved password, auto-biometrics, and Back to Get started',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await SecureVaultService.saveRegisteredAccount(
+        identifier: 'jbassey96@gmail.com',
+        fullName: 'Joseph Bassey',
+        password: 'SavedPassword1!',
+        biometricsEnabled: true,
+        isPinSet: false,
+      );
+
+      var autoBioCalled = false;
+      BiometricService.testCanAuthenticateOverride = () async => true;
+      BiometricService.testAuthenticateOverride = (_) async {
+        autoBioCalled = true;
+        return false; // Cancel so user stays on LoginScreen to inspect fields & Back button
+      };
+
+      final bankService = BankingService();
+      await tester.pumpWidget(
+        ChangeNotifierProvider<BankingService>.value(
+          value: bankService,
+          child: const TranzfaApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(autoBioCalled, isTrue);
+      expect(find.byType(OnboardingScreen), findsNothing);
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.text('jbassey96@gmail.com'), findsOneWidget);
+      final passwordField = tester.widget<TextField>(
+        find.descendant(
+          of: find.byType(LoginScreen),
+          matching: find.byWidgetPredicate(
+            (w) => w is TextField && w.obscureText,
+          ),
+        ),
+      );
+      expect(passwordField.controller?.text, 'SavedPassword1!');
+
+      // Tapping Back returns to OnboardingScreen so user can tap Get started
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OnboardingScreen), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Get started'));
+      await tester.tap(find.text('Get started'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SignupFlowScreen), findsOneWidget);
     },
   );
 }

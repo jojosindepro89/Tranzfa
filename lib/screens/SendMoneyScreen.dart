@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:provider/provider.dart';
 import '../models/BankingModels.dart';
+import '../services/ApiService.dart';
 import '../services/BankingService.dart';
 import '../services/CoreBankingService.dart';
+import '../services/SecurityService.dart';
 import '../theme/AppTheme.dart';
 import '../widgets/TranzfaUi.dart';
 import 'DashboardScreen.dart';
@@ -260,10 +262,18 @@ class _SendMoneyScreenState extends State<SendMoneyScreen> {
                         isLoading: isProcessing,
                         onPressed: () async {
                           if (isProcessing) return;
-                          if (!bankService.verifyTransactionPin(pinController.text)) {
-                            final msg = bankService.pinRateLimiter.isLocked
+                          final enteredPin = pinController.text.trim();
+                          final liveSession = !bankService.isDemoSession &&
+                              ApiService.hasLiveSession;
+                          if (liveSession
+                              ? !SecurityService.isValidPinFormat(enteredPin)
+                              : !bankService.verifyTransactionPin(enteredPin)) {
+                            final msg = !liveSession &&
+                                    bankService.pinRateLimiter.isLocked
                                 ? 'PIN temporarily locked. Try again in ${bankService.pinRateLimiter.remainingCooldown().inSeconds}s.'
-                                : 'Incorrect transaction PIN.';
+                                : (liveSession
+                                    ? 'Enter your 4-digit transaction PIN.'
+                                    : 'Incorrect transaction PIN.');
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(content: Text(msg)),
                             );
@@ -280,6 +290,7 @@ class _SendMoneyScreenState extends State<SendMoneyScreen> {
                             amount: amount,
                             sourceAccountId: _sourceAccountId,
                             narration: _narrationController.text.trim(),
+                            transactionPin: enteredPin,
                           );
 
                           if (_saveAsBeneficiary &&

@@ -62,9 +62,15 @@ public class OtpServiceImpl implements OtpService {
         String smsText = String.format(
                 "Your Tranzfa verification code is %s. Valid for %d minutes. Never share this code with anyone.",
                 code, expiryMinutes);
-        smsProvider.sendSms(recipient.trim(), smsText);
+        OtpChannel effectiveChannel = channel != null ? channel : OtpChannel.SMS;
+        switch (effectiveChannel) {
+            case WHATSAPP -> smsProvider.sendWhatsAppOtp(recipient.trim(), code, smsText);
+            case VOICE -> smsProvider.sendVoiceOtp(recipient.trim(), code, smsText);
+            case EMAIL -> smsProvider.sendEmailOtp(recipient.trim(), code);
+            default -> smsProvider.sendSms(recipient.trim(), smsText);
+        }
 
-        log.info("OTP challenge persisted and dispatched for purpose {}.", purpose);
+        log.info("OTP challenge persisted and dispatched for purpose {} via {}.", purpose, effectiveChannel);
         return saved;
     }
 

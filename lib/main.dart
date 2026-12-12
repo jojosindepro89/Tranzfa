@@ -8,11 +8,13 @@ import 'services/ApiService.dart';
 import 'services/BankingService.dart';
 import 'services/BiometricService.dart';
 import 'services/PushNotificationService.dart';
+import 'services/SecureVaultService.dart';
 import 'theme/AppTheme.dart';
 import 'widgets/TranzfaUi.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SecureVaultService.initialize();
   await PushNotificationService.initialize();
   runApp(
     MultiProvider(
@@ -91,7 +93,9 @@ class _TranzfaAppState extends State<TranzfaApp> with WidgetsBindingObserver {
         PageRouteBuilder(
           transitionDuration: Duration.zero,
           reverseTransitionDuration: Duration.zero,
-          pageBuilder: (_, __, ___) => const LoginScreen(),
+          pageBuilder: (_, __, ___) => LoginScreen(
+            allowBackToOnboarding: bankService.hasRegisteredAccount,
+          ),
         ),
         (_) => false,
       );
@@ -125,7 +129,7 @@ class _TranzfaAppState extends State<TranzfaApp> with WidgetsBindingObserver {
                       child: Overlay(
                         initialEntries: [
                           OverlayEntry(
-                            builder: (_) => const _SessionResumeLockOverlay(),
+                            builder: (_) => const _BiometricResumeGuard(),
                           ),
                         ],
                       ),
@@ -140,8 +144,12 @@ class _TranzfaAppState extends State<TranzfaApp> with WidgetsBindingObserver {
             if (bankService.isLoggedIn) {
               return const DashboardScreen();
             }
-            if (bankService.requiresReauth || !widget.showSplash) {
-              return const LoginScreen();
+            if (bankService.requiresReauth ||
+                bankService.hasRegisteredAccount ||
+                !widget.showSplash) {
+              return LoginScreen(
+                allowBackToOnboarding: bankService.hasRegisteredAccount,
+              );
             }
             return const OnboardingScreen();
           },
@@ -151,24 +159,61 @@ class _TranzfaAppState extends State<TranzfaApp> with WidgetsBindingObserver {
   }
 }
 
-class _SessionResumeLockOverlay extends StatefulWidget {
-  const _SessionResumeLockOverlay();
+class _BiometricResumeGuard extends StatefulWidget {
+  const _BiometricResumeGuard();
 
   @override
-  State<_SessionResumeLockOverlay> createState() =>
-      _SessionResumeLockOverlayState();
+  State<_BiometricResumeGuard> createState() => _BiometricResumeGuardState();
 }
 
-class _SessionResumeLockOverlayState extends State<_SessionResumeLockOverlay> {
+class _BiometricResumeGuardState extends State<_BiometricResumeGuard>
+    with WidgetsBindingObserver {
   final TextEditingController _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isUnlocking = false;
+  bool _autoPrompted = false;
   String? _errorMessage;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoTriggerBiometricsIfReady();
+    });
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _passwordController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final bankService = Provider.of<BankingService>(context, listen: false);
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      if (!bankService.suppressLifecycleLock) {
+        _autoPrompted = false;
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      _autoTriggerBiometricsIfReady();
+    }
+  }
+
+  Future<void> _autoTriggerBiometricsIfReady() async {
+    if (!mounted || _isUnlocking || _autoPrompted) return;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+      return;
+    }
+    final bankService = Provider.of<BankingService>(context, listen: false);
+    if (!bankService.biometricsEnabled) return;
+    final canBio = await BiometricService.canAuthenticate();
+    if (!mounted || !canBio || _isUnlocking || _autoPrompted) return;
+    _autoPrompted = true;
+    await _unlockWithBiometrics();
   }
 
   Future<void> _unlockWithBiometrics() async {
@@ -194,7 +239,6 @@ class _SessionResumeLockOverlayState extends State<_SessionResumeLockOverlay> {
 
     if (verified) {
       if (!bankService.isDemoSession && ApiService.hasAuthBackend) {
-        // Silently refresh short-lived JWT if possible; fall back to biometric unlock.
         await ApiService.refreshSession();
       }
       if (!mounted) return;
@@ -204,7 +248,7 @@ class _SessionResumeLockOverlayState extends State<_SessionResumeLockOverlay> {
       setState(() {
         _isUnlocking = false;
         _errorMessage =
-            'Biometric verification was cancelled. Try again or enter your password.';
+            'Biometric check cancelled. Tap Verify Biometrics or enter your password.';
       });
     }
   }
@@ -284,17 +328,18 @@ class _SessionResumeLockOverlayState extends State<_SessionResumeLockOverlay> {
                     const TranzfaMark(size: 56),
                     const SizedBox(height: 18),
                     Text(
-                      'Session Paused',
+                      'Welcome back, $displayName',
+                      textAlign: TextAlign.center,
                       style: TextStyle(
                         fontFamily: 'Inter',
                         color: t.textPrimary,
-                        fontSize: 22,
+                        fontSize: 21,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Welcome back, $displayName.\nVerify biometrics or your password to continue where you stopped.',
+                      'Verify biometrics or your password to continue where you stopped.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontFamily: 'Inter',
@@ -312,7 +357,7 @@ class _SessionResumeLockOverlayState extends State<_SessionResumeLockOverlay> {
                           if (bankService.biometricsEnabled) ...[
                             TranzfaPrimaryButton(
                               key: const Key('resumeUnlockBiometricsBtn'),
-                              label: 'Unlock with Biometrics',
+                              label: 'Verify Biometrics',
                               iconName: 'face',
                               isLoading: _isUnlocking,
                               onPressed: _unlockWithBiometrics,
@@ -392,7 +437,13 @@ class _SessionResumeLockOverlayState extends State<_SessionResumeLockOverlay> {
                         bankService.logout();
                         TranzfaApp.navigatorKey.currentState
                             ?.pushAndRemoveUntil(
-                          MaterialPageRoute(builder: (_) => const LoginScreen()),
+                          MaterialPageRoute(
+                            builder: (_) => LoginScreen(
+                              allowBackToOnboarding:
+                                  bankService.hasRegisteredAccount,
+                              autoPromptBiometrics: false,
+                            ),
+                          ),
                           (_) => false,
                         );
                       },

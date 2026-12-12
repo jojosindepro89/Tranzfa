@@ -39,8 +39,17 @@ public class KycVerification extends BaseEntity {
     @Column(name = "document_type", length = 64)
     private String documentType;
 
-    @Column(name = "document_url", length = 512)
+    @Column(name = "document_number", length = 64)
+    private String documentNumber;
+
+    @Column(name = "document_url", columnDefinition = "TEXT")
     private String documentUrl;
+
+    @Column(name = "document_back_url", columnDefinition = "TEXT")
+    private String documentBackUrl;
+
+    @Column(name = "date_of_birth", length = 16)
+    private String dateOfBirth;
 
     @Column(name = "status", nullable = false, length = 32)
     @Builder.Default
