@@ -570,4 +570,43 @@ void main() {
     expect(find.text('Documents Saved for CBS'), findsOneWidget);
     expect(find.text('PENDING CBS'), findsOneWidget);
   });
+
+  testWidgets('Demo login button and demo credentials work offline even when AUTH_API_BASE_URL is configured', (tester) async {
+    var networkCalled = false;
+    ApiService.setCustomBaseUrl('http://127.0.0.1:8080');
+    ApiService.testAuthPostOverride = (_, __, ___) async {
+      networkCalled = true;
+      return http.Response(jsonEncode({'message': 'Unreachable'}), 503);
+    };
+    addTearDown(() {
+      ApiService.clearSession();
+      ApiService.testAuthPostOverride = null;
+      ApiService.baseUrl = '';
+      ApiService.authBaseUrl = '';
+    });
+
+    await tester.pumpWidget(_wrapWithApp(const LoginScreen()));
+    await tester.pumpAndSettle();
+
+    final demoButton = find.text('Demo Login (demo@tranzfa.test)');
+    expect(demoButton, findsOneWidget);
+    await tester.ensureVisible(demoButton);
+    await tester.tap(demoButton);
+    await tester.pumpAndSettle();
+
+    expect(networkCalled, isFalse);
+    expect(find.byType(DashboardScreen), findsOneWidget);
+
+    final demoBank = BankingService()..login('Demo User', 'demo@tranzfa.test');
+    final txResult = await demoBank.executeTranzfaTransfer(
+      rail: RailType.interbankNip,
+      accountNumber: '0123456789',
+      bankCode: '058',
+      bankName: 'GTBank',
+      recipientName: 'Oluwaseun Adeyemi',
+      amount: 1500,
+    );
+    expect(txResult.success, isTrue);
+    expect(networkCalled, isFalse);
+  });
 }

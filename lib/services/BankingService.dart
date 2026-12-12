@@ -1127,7 +1127,7 @@ class BankingService extends ChangeNotifier {
     required String cashoutPin,
   }) {
     if (amount <= 0 || cashoutPin.length != 4) return null;
-    if (ApiService.authBaseUrl.trim().isEmpty &&
+    if (!ApiService.hasLiveSession &&
         (!_isDemoSession || ngnAccounts.first.balance < amount)) {
       return null;
     }
@@ -1141,7 +1141,7 @@ class BankingService extends ChangeNotifier {
       channel: channel,
       expiresAt: DateTime.now().add(const Duration(minutes: 30)),
     );
-    if (_isDemoSession && ApiService.authBaseUrl.trim().isEmpty) {
+    if (_isDemoSession && !ApiService.hasLiveSession) {
       ngnAccounts.first.balance -= amount;
       _todaySpentNgn += amount;
     }
@@ -1285,7 +1285,8 @@ class BankingService extends ChangeNotifier {
         accountId: ngnAccounts.first.id,
       ),
     );
-    if (ApiService.baseUrl.trim().isEmpty &&
+    if ((_isDemoSession || ApiService.baseUrl.trim().isEmpty) &&
+        !ApiService.hasLiveSession &&
         amount > 0 &&
         ngnAccounts.first.balance >= amount) {
       ngnAccounts.first.balance -= amount;
@@ -1648,7 +1649,8 @@ class BankingService extends ChangeNotifier {
       );
     }
 
-    if (ApiService.authBaseUrl.trim().isNotEmpty &&
+    if (!_isDemoSession &&
+        ApiService.authBaseUrl.trim().isNotEmpty &&
         rail != RailType.ownAccount) {
       return executeNipInterbankTransfer(
         accountNumber: accountNumber,

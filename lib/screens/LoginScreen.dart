@@ -43,7 +43,13 @@ class _LoginScreenState extends State<LoginScreen> {
   bool get _isLocalDemoMode =>
       kDebugMode && ApiService.authBaseUrl.trim().isEmpty;
 
+  bool _isDemoCredentials(String identifier) {
+    final normalized = identifier.trim().toLowerCase();
+    return normalized == _demoEmail || identifier.trim() == _demoPhone;
+  }
+
   void _completeDemoLogin() {
+    ApiService.clearSession();
     final bankService = Provider.of<BankingService>(context, listen: false);
     bankService.login('Demo User', _demoEmail);
     bankService.applyServerProfile({
@@ -127,6 +133,37 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
+    if (kDebugMode && _isDemoCredentials(identifier)) {
+      final bankService = Provider.of<BankingService>(context, listen: false);
+      if (bankService.loginRateLimiter.isLocked) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: t.crimson,
+            content: Text(
+              'Too many attempts. Try again in ${bankService.loginRateLimiter.remainingCooldown().inSeconds}s.',
+            ),
+          ),
+        );
+        return;
+      }
+      if (bankService.verifyDemoPassword(_passwordController.text)) {
+        _passwordController.clear();
+        _completeDemoLogin();
+        return;
+      } else if (_isLocalDemoMode) {
+        final msg = bankService.loginRateLimiter.isLocked
+            ? 'Too many failed attempts. Locked for ${bankService.loginRateLimiter.remainingCooldown().inSeconds}s.'
+            : 'Invalid login credentials. Please try again.';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: t.crimson,
+            content: Text(msg),
+          ),
+        );
+        return;
+      }
+    }
+
     if (_isLocalDemoMode) {
       final bankService = Provider.of<BankingService>(context, listen: false);
       if (bankService.loginRateLimiter.isLocked) {
@@ -140,22 +177,11 @@ class _LoginScreenState extends State<LoginScreen> {
         );
         return;
       }
-      final normalized = identifier.toLowerCase();
-      if ((normalized == _demoEmail || identifier == _demoPhone) &&
-          bankService.verifyDemoPassword(_passwordController.text)) {
-        _passwordController.clear();
-        _completeDemoLogin();
-      } else {
-        final msg = bankService.loginRateLimiter.isLocked
-            ? 'Too many failed attempts. Locked for ${bankService.loginRateLimiter.remainingCooldown().inSeconds}s.'
-            : 'Invalid login credentials. Please try again.';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: t.crimson,
-            content: Text(msg),
-          ),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Invalid login credentials. Please try again.'),
+        ),
+      );
       return;
     }
 
@@ -599,7 +625,10 @@ class _LoginScreenState extends State<LoginScreen> {
                                 : bankService.savedIdentifier);
                         if (_isLocalDemoMode ||
                             (bankService.requiresReauth &&
-                                bankService.isDemoSession)) {
+                                bankService.isDemoSession) ||
+                            (kDebugMode &&
+                                (identifier.isEmpty ||
+                                    _isDemoCredentials(identifier)))) {
                           if (bankService.pinRateLimiter.isLocked) {
                             setModalState(
                               () => localError =
@@ -725,8 +754,15 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
+    final typedId = _credentialsController.text.trim();
+    final identifier =
+        typedId.isNotEmpty ? typedId : bankService.savedIdentifier;
+
     if (_isLocalDemoMode ||
-        (bankService.requiresReauth && bankService.isDemoSession)) {
+        (bankService.requiresReauth && bankService.isDemoSession) ||
+        (kDebugMode &&
+            (_isDemoCredentials(identifier) ||
+                (identifier.isEmpty && !bankService.hasRegisteredAccount)))) {
       if (bankService.requiresReauth && bankService.userFullName.isNotEmpty) {
         bankService.unlockReauthSession();
         Navigator.of(context).pushAndRemoveUntil(
@@ -738,10 +774,6 @@ class _LoginScreenState extends State<LoginScreen> {
       }
       return;
     }
-
-    final typedId = _credentialsController.text.trim();
-    final identifier =
-        typedId.isNotEmpty ? typedId : bankService.savedIdentifier;
     if (identifier.isEmpty) {
       _showBiometricInfoModal(
         customMessage:
@@ -1229,7 +1261,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         onPressed: _handleLogin,
                       ),
 
-                      if (_isLocalDemoMode) ...[
+                      if (kDebugMode) ...[
                         const SizedBox(height: 10),
                         TranzfaSecondaryButton(
                           label: 'Demo Login (demo@tranzfa.test)',
