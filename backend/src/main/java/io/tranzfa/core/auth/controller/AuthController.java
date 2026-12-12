@@ -4,6 +4,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.tranzfa.core.auth.dto.AuthTokenResponse;
+import io.tranzfa.core.auth.dto.ChangePasswordRequest;
+import io.tranzfa.core.auth.dto.ForgotPasswordRequest;
 import io.tranzfa.core.auth.dto.InitiatePhoneRequest;
 import io.tranzfa.core.auth.dto.InitiatePhoneResponse;
 import io.tranzfa.core.auth.dto.LoginRequest;
@@ -12,7 +14,10 @@ import io.tranzfa.core.auth.dto.PasskeyDeviceResponse;
 import io.tranzfa.core.auth.dto.PasskeyRegisterRequest;
 import io.tranzfa.core.auth.dto.PersonalDetailsRequest;
 import io.tranzfa.core.auth.dto.RefreshTokenRequest;
+import io.tranzfa.core.auth.dto.ResendOtpRequest;
+import io.tranzfa.core.auth.dto.ResetPasswordRequest;
 import io.tranzfa.core.auth.dto.SetPinRequest;
+import io.tranzfa.core.auth.dto.UpdateProfileRequest;
 import io.tranzfa.core.auth.dto.UploadDocumentRequest;
 import io.tranzfa.core.auth.dto.UserProfileResponse;
 import io.tranzfa.core.auth.dto.VerifyOtpRequest;
@@ -31,6 +36,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -78,7 +84,7 @@ public class AuthController {
 
     @PostMapping("/upload-document")
     @SecurityRequirement(name = "BearerAuth")
-    @Operation(summary = "Step 4: Upload identity verification document", description = "Uploads government ID to upgrade KYC compliance to Tier 3")
+    @Operation(summary = "Step 4: Submit identity document details", description = "Stores document references for a later KYC review. This endpoint does not upload files.")
     public ResponseEntity<ApiResponse<UserProfileResponse>> uploadDocument(@Valid @RequestBody UploadDocumentRequest request) {
         Identity identity = securityUtil.getAuthenticatedIdentity();
         UserProfileResponse updatedProfile = authService.uploadDocument(identity, request);
@@ -87,7 +93,7 @@ public class AuthController {
 
     @PostMapping("/login")
     @Operation(summary = "Unified Login (Password, PIN, Passkey, OTP)",
-            description = "Authenticates customer or staff by identifier with 4-digit PIN, Password, Biometric Passkey, or OTP. Enforces CBN single-device and 24-hour limit cooldown.")
+            description = "Authenticates customer or staff by identifier with PIN, password, passkey, or OTP and applies configured device controls.")
     public ResponseEntity<ApiResponse<AuthTokenResponse>> login(@Valid @RequestBody LoginRequest request) {
         AuthTokenResponse response = authService.login(request);
         return ResponseEntity.ok(ApiResponse.success("Authentication evaluated", response));
@@ -184,5 +190,44 @@ public class AuthController {
         Identity identity = securityUtil.getAuthenticatedIdentity();
         passkeyService.revokePasskey(identity, credentialId);
         return ResponseEntity.ok(ApiResponse.success("Biometric passkey revoked successfully"));
+    }
+
+    @PostMapping("/password/forgot")
+    @Operation(summary = "Request password reset OTP", description = "Dispatches a 6-digit password recovery code without enumerating accounts")
+    public ResponseEntity<ApiResponse<InitiatePhoneResponse>> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        InitiatePhoneResponse response = authService.initiatePasswordReset(request);
+        return ResponseEntity.ok(ApiResponse.success(response.getMessage(), response));
+    }
+
+    @PostMapping("/password/reset")
+    @Operation(summary = "Complete password reset", description = "Resets account password after PASSWORD_RESET OTP verification and revokes active sessions")
+    public ResponseEntity<ApiResponse<String>> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+        authService.resetPassword(request);
+        return ResponseEntity.ok(ApiResponse.success("Password updated successfully. Please sign in again."));
+    }
+
+    @PostMapping("/password/change")
+    @SecurityRequirement(name = "BearerAuth")
+    @Operation(summary = "Change sign-in password", description = "Verifies current password and updates BCrypt password credential")
+    public ResponseEntity<ApiResponse<String>> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+        Identity identity = securityUtil.getAuthenticatedIdentity();
+        authService.changePassword(identity, request);
+        return ResponseEntity.ok(ApiResponse.success("Password changed successfully"));
+    }
+
+    @PatchMapping("/profile")
+    @SecurityRequirement(name = "BearerAuth")
+    @Operation(summary = "Update personal profile details", description = "Updates customer display name and HTTPS avatar URL")
+    public ResponseEntity<ApiResponse<UserProfileResponse>> updateProfile(@Valid @RequestBody UpdateProfileRequest request) {
+        Identity identity = securityUtil.getAuthenticatedIdentity();
+        UserProfileResponse response = authService.updateProfile(identity, request);
+        return ResponseEntity.ok(ApiResponse.success("Profile updated successfully", response));
+    }
+
+    @PostMapping("/resend-otp")
+    @Operation(summary = "Resend OTP code", description = "Re-dispatches a 6-digit OTP via SMS for registration or password/PIN recovery")
+    public ResponseEntity<ApiResponse<InitiatePhoneResponse>> resendOtp(@Valid @RequestBody ResendOtpRequest request) {
+        InitiatePhoneResponse response = authService.resendOtp(request);
+        return ResponseEntity.ok(ApiResponse.success(response.getMessage(), response));
     }
 }

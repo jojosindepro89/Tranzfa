@@ -7,9 +7,6 @@ public final class SecurityConstants {
 
     public static final String JWT_HEADER = "Authorization";
     public static final String JWT_PREFIX = "Bearer ";
-    public static final String JWT_SECRET_CONFIG_KEY = "app.jwt.secret";
-    public static final String JWT_SECRET_DEFAULT_VALUE = "tranzfa_super_secret_jwt_key_2026_fintech_production_signature_key_min_256_bits!";
-
     public static final String USERNAME_CLAIM = "username";
     public static final String USER_ID_CLAIM = "userId";
     public static final String EMAIL_CLAIM = "email";

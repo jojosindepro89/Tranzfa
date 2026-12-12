@@ -7,11 +7,9 @@ import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.info.License;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
-import io.swagger.v3.oas.models.servers.Server;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import java.util.List;
 
 @Configuration
 public class OpenApiConfig {
@@ -23,12 +21,10 @@ public class OpenApiConfig {
     public OpenAPI customOpenAPI() {
         return new OpenAPI()
                 .info(new Info()
-                        .title("Tranzfa FinTech Core Banking Service API")
+                        .title("Tranzfa Backend API")
                         .version("1.0.0")
-                        .description("Production Core Banking API for Tranzfa Digital Bank powered by SafeHaven MFB BaaS. " +
-                                "Supports 3-Factor Multi-Factor Authentication (3FA), dedicated NUBAN account generation, " +
-                                "NIBSS instant transfers, double-entry financial ledger accounting, VTU utility payments, " +
-                                "FX stablecoin swaps, virtual cards, and high-yield savings vaults.")
+                        .description("Customer authentication, provider backed account provisioning, KYC review, notifications, and AI support endpoints. " +
+                                "Payment initiation, settlement, ledger posting, reconciliation, cards, and bill payment are not enabled by this service.")
                         .contact(new Contact()
                                 .name("Tranzfa Engineering Team")
                                 .email("engineering@tranzfa.io")
@@ -36,9 +32,6 @@ public class OpenApiConfig {
                         .license(new License()
                                 .name("Proprietary")
                                 .url("https://tranzfa.io/terms")))
-                .servers(List.of(
-                        new Server().url("http://localhost:8080").description("Local Development Server"),
-                        new Server().url("https://api.tranzfa.io").description("Production Gateway")))
                 .addSecurityItem(new SecurityRequirement().addList(BEARER_AUTH))
                 .components(new Components()
                         .addSecuritySchemes(BEARER_AUTH, new SecurityScheme()

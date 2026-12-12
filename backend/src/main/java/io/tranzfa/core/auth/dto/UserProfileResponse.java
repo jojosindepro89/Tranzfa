@@ -49,16 +49,16 @@ public class UserProfileResponse {
     @Schema(description = "Avatar photo URL", example = "https://images.unsplash.com/photo-1534528741775-53994a69daeb")
     private String avatarUrl;
 
-    @Schema(description = "Primary Bank 6-digit CBN/NIP Code", example = "090286")
+    @Schema(description = "Primary bank routing code", example = "090999")
     private String primaryBankCode;
 
-    @Schema(description = "Primary Bank Name", example = "Safe Haven Microfinance Bank")
+    @Schema(description = "Primary Bank Name", example = "Tranzfa Digital Bank")
     private String primaryBankName;
 
     @Schema(description = "Customer KYC Verification Tier", example = "TIER_1")
     private KycTier kycTier;
 
-    @Schema(description = "Primary NGN 10-digit NIP Account Number", example = "2001928374")
+    @Schema(description = "Primary NGN account number", example = "2001928374")
     private String primaryAccountNumber;
 
     @Schema(description = "Current available balance in major currency units (e.g. Naira)", example = "450250.00")
@@ -79,9 +79,9 @@ public class UserProfileResponse {
     @Schema(description = "Currently active/bound device UUID", example = "dev-ios-a918f-2831")
     private String currentDeviceId;
 
-    @Schema(description = "Whether the CBN 24-hour device switch limit cooldown is currently active", example = "false")
+    @Schema(description = "Whether the configured device switch cooldown is active", example = "false")
     private boolean isDeviceCooldownActive;
 
-    @Schema(description = "Effective daily transaction limit in major currency units (Naira), accounting for CBN device cooldown", example = "20000.00")
+    @Schema(description = "Configured daily limit after applying the device switch cooldown", example = "20000.00")
     private BigDecimal effectiveDailyLimit;
 }

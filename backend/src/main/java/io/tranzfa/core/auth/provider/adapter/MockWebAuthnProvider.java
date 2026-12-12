@@ -13,6 +13,7 @@ import io.tranzfa.core.common.exception.UnauthorizedException;
 import io.tranzfa.core.common.exception.ValidationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Profile;
 
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -23,6 +24,7 @@ import java.util.Base64;
  */
 @Slf4j
 @Component
+@Profile("local")
 public class MockWebAuthnProvider implements WebAuthnProvider {
 
     private static final String RP_ID = "tranzfa.io";

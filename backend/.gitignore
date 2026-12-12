@@ -32,5 +32,7 @@ target/
 *.log
 .env
 .env.local
+.env.neon
+.env.*.local
 uploads/
 legacy-express-mock/node_modules/

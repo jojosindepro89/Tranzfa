@@ -45,16 +45,14 @@ public class KycServiceImpl implements KycService {
 
             // Elevate daily transaction limit to Tier 3 limit
             accountService.updateDailyLimits(customer.getId(), KycTier.TIER_3);
-            log.info("Compliance APPROVED KYC verification ID {} for Customer ID {}. Tier upgraded to TIER_3.",
-                    verificationId, customer.getId());
+            log.info("KYC verification {} was approved and moved to tier 3.", verificationId);
         } else {
             kyc.setStatus("REJECTED");
             kyc.setRejectionReason(request.getRejectionReason() != null ? request.getRejectionReason().trim() : "Rejected by compliance review");
             kyc.setReviewedAt(Instant.now());
             kycVerificationRepository.save(kyc);
 
-            log.info("Compliance REJECTED KYC verification ID {} for Customer ID {}. Reason: {}",
-                    verificationId, customer.getId(), kyc.getRejectionReason());
+            log.info("KYC verification {} was rejected.", verificationId);
         }
 
         return KycReviewResponse.builder()

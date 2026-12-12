@@ -54,7 +54,7 @@ class YubicoWebAuthnProviderTest {
                 Set.of("https://tranzfa.io", "https://app.tranzfa.io"),
                 false,
                 300L);
-        AppProperties appProperties = new AppProperties(null, null, null, null, null, null, null, passkeyConfig);
+        AppProperties appProperties = new AppProperties(null, null, null, null, null, null, passkeyConfig);
 
         provider = new YubicoWebAuthnProvider(
                 appProperties,

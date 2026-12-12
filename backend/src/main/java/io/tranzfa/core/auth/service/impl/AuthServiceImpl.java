@@ -2,12 +2,18 @@ package io.tranzfa.core.auth.service.impl;
 
 import io.tranzfa.core.account.model.entity.Account;
 import io.tranzfa.core.account.service.AccountService;
+import io.tranzfa.core.audit.service.AuditService;
 import io.tranzfa.core.auth.dto.AuthTokenResponse;
+import io.tranzfa.core.auth.dto.ChangePasswordRequest;
+import io.tranzfa.core.auth.dto.ForgotPasswordRequest;
 import io.tranzfa.core.auth.dto.InitiatePhoneRequest;
 import io.tranzfa.core.auth.dto.InitiatePhoneResponse;
 import io.tranzfa.core.auth.dto.LoginRequest;
 import io.tranzfa.core.auth.dto.PersonalDetailsRequest;
 import io.tranzfa.core.auth.dto.RefreshTokenRequest;
+import io.tranzfa.core.auth.dto.ResendOtpRequest;
+import io.tranzfa.core.auth.dto.ResetPasswordRequest;
+import io.tranzfa.core.auth.dto.UpdateProfileRequest;
 import io.tranzfa.core.auth.dto.UploadDocumentRequest;
 import io.tranzfa.core.auth.dto.UserProfileResponse;
 import io.tranzfa.core.auth.dto.VerifyOtpRequest;
@@ -25,6 +31,7 @@ import io.tranzfa.core.auth.repository.PasswordCredentialRepository;
 import io.tranzfa.core.auth.repository.SessionRepository;
 import io.tranzfa.core.auth.service.AuthHelper;
 import io.tranzfa.core.auth.service.AuthService;
+import io.tranzfa.core.auth.service.CustomerNotificationService;
 import io.tranzfa.core.auth.service.JwtTokenProvider;
 import io.tranzfa.core.auth.service.OtpService;
 import io.tranzfa.core.auth.service.PinService;
@@ -35,6 +42,8 @@ import io.tranzfa.core.common.exception.UnauthorizedException;
 import io.tranzfa.core.common.exception.ValidationException;
 import io.tranzfa.core.common.util.CodeGenerationUtil;
 import io.tranzfa.core.config.AppProperties;
+import io.tranzfa.core.config.CbsProperties;
+import io.tranzfa.core.config.OrebanProperties;
 import io.tranzfa.core.kyc.model.entity.KycVerification;
 import io.tranzfa.core.kyc.repository.KycVerificationRepository;
 import lombok.RequiredArgsConstructor;
@@ -66,6 +75,10 @@ public class AuthServiceImpl implements AuthService {
     private final LoginStrategyFactory loginStrategyFactory;
     private final PasswordEncoder passwordEncoder;
     private final AppProperties appProperties;
+    private final CbsProperties cbsProperties;
+    private final OrebanProperties orebanProperties;
+    private final CustomerNotificationService customerNotificationService;
+    private final AuditService auditService;
 
     @Override
     @Transactional
@@ -95,8 +108,16 @@ public class AuthServiceImpl implements AuthService {
         String code = request.getOtpCode().trim();
         OtpPurpose purpose = request.getPurpose();
 
-        // 1. Verify against OtpToken table
-        otpService.verifyOtp(identifier, code, purpose);
+        // Login challenges are sent to the customer's phone even when the
+        // login identifier was an email address. Resolve the OTP recipient
+        // before verifying while keeping the submitted identifier for login.
+        String otpRecipient = identifier;
+        if (purpose == OtpPurpose.LOGIN_2FA || purpose == OtpPurpose.PASSWORD_RESET || purpose == OtpPurpose.PIN_RESET) {
+            otpRecipient = customerRepository.findByEmailIgnoreCase(identifier)
+                    .map(Customer::getPhone)
+                    .orElse(identifier);
+        }
+        otpService.verifyOtp(otpRecipient, code, purpose);
 
         // 2. Dispatch action based on purpose
         switch (purpose) {
@@ -117,6 +138,7 @@ public class AuthServiceImpl implements AuthService {
                         request.getDeviceName(),
                         null,
                         null);
+                customerNotificationService.publish(identity, "New sign-in", "A sign-in to your Tranzfa account was completed.", "security");
                 return VerifyOtpResponse.builder()
                         .verified(true)
                         .purpose(purpose)
@@ -126,7 +148,7 @@ public class AuthServiceImpl implements AuthService {
             }
             case PASSWORD_RESET:
             case PIN_RESET: {
-                String token = jwtTokenProvider.generateVerificationToken(identifier);
+                String token = jwtTokenProvider.generateVerificationToken(otpRecipient);
                 return VerifyOtpResponse.builder()
                         .verified(true)
                         .purpose(purpose)
@@ -171,9 +193,14 @@ public class AuthServiceImpl implements AuthService {
                 .build();
         Identity savedIdentity = identityRepository.save(identity);
 
-        // Determine initial KYC Tier based on BVN/NIN presence
+        boolean shouldProvisionAccountNow = cbsProperties == null
+                || (cbsProperties.accountOpeningOnRegistration()
+                    && (!"oreban".equalsIgnoreCase(cbsProperties.provider())
+                        || (orebanProperties != null && StringUtils.isNotBlank(orebanProperties.baseUrl()))));
+
+        // Never elevate tier prior to verified identity check with CBS.
         boolean hasBvnOrNin = StringUtils.isNotBlank(request.getBvnOrNin());
-        KycTier initialTier = hasBvnOrNin ? KycTier.TIER_2 : KycTier.TIER_1;
+        KycTier initialTier = (shouldProvisionAccountNow && hasBvnOrNin) ? KycTier.TIER_2 : KycTier.TIER_1;
 
         // 2. Create Customer Profile
         Customer customer = Customer.builder()
@@ -184,6 +211,7 @@ public class AuthServiceImpl implements AuthService {
                 .email(email)
                 .phone(phone)
                 .kycTier(initialTier)
+                .marketingOptIn(request.isMarketingOptIn())
                 .build();
         Customer savedCustomer = customerRepository.save(customer);
 
@@ -195,16 +223,22 @@ public class AuthServiceImpl implements AuthService {
                 .build();
         passwordCredentialRepository.save(passwordCredential);
 
-        // 4. Delegate core banking account opening and identity verification to decoupled service
-        Account savedAccount = accountService.createAccount(
-                savedCustomer,
-                request.getDateOfBirth(),
-                request.getBvnOrNin());
+        // 4. Provision bank account immediately only when CBS account opening is enabled & configured.
+        if (shouldProvisionAccountNow) {
+            accountService.createAccount(
+                    savedCustomer,
+                    request.getDateOfBirth(),
+                    request.getBvnOrNin());
+            log.info("Customer onboarding and NUBAN allocation completed through configured banking provider.");
+        } else {
+            log.info("Customer registered cleanly without CBS account allocation (CBS account opening deferred).");
+        }
 
-        log.info("New customer successfully onboarded: {} ({}) with authentic NUBAN: {}",
-                savedCustomer.getFullName(), savedCustomer.getEmail(), savedAccount.getAccountNumber());
-
-        return authHelper.issueTokensAndCreateSession(savedIdentity, null, null, null, null);
+        AuthTokenResponse tokens = authHelper.issueTokensAndCreateSession(savedIdentity, null, null, null, null);
+        customerNotificationService.publish(savedIdentity, "Welcome to Tranzfa", "Your Tranzfa security profile is ready.", "security");
+        auditService.record(savedIdentity.getId(), "CUSTOMER_REGISTERED", "IDENTITY", savedIdentity.getPublicId(),
+                "Registered profile; cbsAccountOpened=" + shouldProvisionAccountNow);
+        return tokens;
     }
 
     @Override
@@ -231,16 +265,27 @@ public class AuthServiceImpl implements AuthService {
     @Transactional
     public AuthTokenResponse login(LoginRequest request) {
         var strategy = loginStrategyFactory.getStrategy(request.getLoginMethod());
-        return strategy.authenticate(request);
+        AuthTokenResponse response = strategy.authenticate(request);
+        if (!response.isRequiresOtp() && response.getAccessToken() != null && response.getUser() != null) {
+            identityRepository.findById(response.getUser().getIdentityId()).ifPresent(identity ->
+                    customerNotificationService.publish(identity, "New sign-in", "A sign-in to your Tranzfa account was completed.", "security"));
+        }
+        return response;
     }
 
     @Override
     @Transactional
     public AuthTokenResponse refreshToken(RefreshTokenRequest request) {
-        String hash = DigestUtils.sha256Hex(request.getRefreshToken().trim());
+        String refreshToken = request.getRefreshToken().trim();
+        Long tokenIdentityId = jwtTokenProvider.getRefreshTokenIdentityId(refreshToken);
+        String hash = DigestUtils.sha256Hex(refreshToken);
 
         Session session = sessionRepository.findByRefreshTokenAndRevokedAtIsNull(hash)
                 .orElseThrow(() -> new UnauthorizedException("Invalid or revoked refresh token. Please sign in again."));
+
+        if (!tokenIdentityId.equals(session.getIdentity().getId())) {
+            throw new UnauthorizedException("Refresh token does not match its session.");
+        }
 
         if (session.isExpired()) {
             throw new UnauthorizedException("Session has expired. Please sign in again.");
@@ -281,5 +326,139 @@ public class AuthServiceImpl implements AuthService {
     @Transactional(readOnly = true)
     public UserProfileResponse getCurrentUserProfile(Identity identity) {
         return authHelper.buildUserProfile(identity);
+    }
+
+    @Override
+    @Transactional
+    public InitiatePhoneResponse initiatePasswordReset(ForgotPasswordRequest request) {
+        String identifier = request.getIdentifier().trim();
+        int expiryMins = appProperties.otp() != null && appProperties.otp().expiryMinutes() > 0
+                ? appProperties.otp().expiryMinutes()
+                : 5;
+
+        customerRepository.findByIdentifier(identifier).ifPresent(customer -> {
+            otpService.generateAndSendOtp(
+                    customer.getPhone(),
+                    OtpPurpose.PASSWORD_RESET,
+                    request.getChannel(),
+                    customer.getIdentity());
+            auditService.record(
+                    customer.getIdentity().getId(),
+                    "PASSWORD_RESET_OTP_SENT",
+                    "IDENTITY",
+                    customer.getIdentity().getPublicId(),
+                    "Password reset OTP dispatched via " + (request.getChannel() != null ? request.getChannel() : "SMS"));
+        });
+
+        return InitiatePhoneResponse.builder()
+                .phone(identifier)
+                .message("If an active account matches that identifier, a verification code has been sent.")
+                .expiresInSeconds((long) expiryMins * 60)
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public void resetPassword(ResetPasswordRequest request) {
+        if (!request.getNewPassword().equals(request.getConfirmPassword())) {
+            throw new ValidationException("Password and confirmation password do not match.");
+        }
+
+        Customer customer = customerRepository.findByIdentifier(request.getIdentifier().trim())
+                .orElseThrow(() -> new UnauthorizedException("Unable to verify reset request."));
+        Identity identity = customer.getIdentity();
+
+        jwtTokenProvider.validateVerificationToken(request.getVerificationToken(), customer.getPhone());
+
+        PasswordCredential credential = passwordCredentialRepository.findByIdentityId(identity.getId())
+                .orElseGet(() -> PasswordCredential.builder().identity(identity).build());
+        credential.setPassword(passwordEncoder.encode(request.getNewPassword()));
+        credential.setFailedAttempts(0);
+        credential.setLockedUntil(null);
+        passwordCredentialRepository.save(credential);
+
+        List<Session> activeSessions = sessionRepository.findAllByIdentityIdAndRevokedAtIsNull(identity.getId());
+        if (!activeSessions.isEmpty()) {
+            Instant now = Instant.now();
+            activeSessions.forEach(s -> s.setRevokedAt(now));
+            sessionRepository.saveAll(activeSessions);
+        }
+
+        customerNotificationService.publish(identity, "Password Changed",
+                "Your Tranzfa sign-in password was recently updated.", "security");
+        auditService.record(identity.getId(), "PASSWORD_RESET", "IDENTITY", identity.getPublicId(),
+                "Password reset completed and active sessions revoked.");
+    }
+
+    @Override
+    @Transactional
+    public UserProfileResponse updateProfile(Identity identity, UpdateProfileRequest request) {
+        Customer customer = customerRepository.findByIdentityId(identity.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Customer profile not found."));
+
+        if (StringUtils.isNotBlank(request.getFirstName())) {
+            customer.setFirstName(request.getFirstName().trim());
+        }
+        if (request.getMiddleName() != null) {
+            customer.setMiddleName(StringUtils.trimToNull(request.getMiddleName()));
+        }
+        if (StringUtils.isNotBlank(request.getLastName())) {
+            customer.setLastName(request.getLastName().trim());
+        }
+        if (request.getAvatarUrl() != null) {
+            customer.setAvatarUrl(StringUtils.trimToNull(request.getAvatarUrl()));
+        }
+        customerRepository.save(customer);
+
+        auditService.record(identity.getId(), "PROFILE_UPDATED", "CUSTOMER", String.valueOf(customer.getId()),
+                "Customer profile updated.");
+        return authHelper.buildUserProfile(identity);
+    }
+
+    @Override
+    @Transactional
+    public void changePassword(Identity identity, ChangePasswordRequest request) {
+        if (!request.getNewPassword().equals(request.getConfirmPassword())) {
+            throw new ValidationException("New password and confirmation password do not match.");
+        }
+        PasswordCredential credential = passwordCredentialRepository.findByIdentityId(identity.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Password credential not found."));
+        if (!passwordEncoder.matches(request.getCurrentPassword(), credential.getPassword())) {
+            throw new UnauthorizedException("Current password is incorrect.");
+        }
+        credential.setPassword(passwordEncoder.encode(request.getNewPassword()));
+        credential.setFailedAttempts(0);
+        credential.setLockedUntil(null);
+        passwordCredentialRepository.save(credential);
+
+        customerNotificationService.publish(identity, "Password Changed",
+                "Your Tranzfa sign-in password was updated.", "security");
+        auditService.record(identity.getId(), "PASSWORD_CHANGED", "IDENTITY", identity.getPublicId(),
+                "Customer updated account password.");
+    }
+
+    @Override
+    @Transactional
+    public InitiatePhoneResponse resendOtp(ResendOtpRequest request) {
+        String identifier = request.getIdentifier().trim();
+        OtpPurpose purpose = request.getPurpose() != null ? request.getPurpose() : OtpPurpose.REGISTRATION;
+        int expiryMins = appProperties.otp() != null && appProperties.otp().expiryMinutes() > 0
+                ? appProperties.otp().expiryMinutes()
+                : 5;
+
+        if (purpose == OtpPurpose.REGISTRATION) {
+            if (!customerRepository.existsByPhone(identifier)) {
+                otpService.generateAndSendOtp(identifier, purpose, request.getChannel(), null);
+            }
+        } else {
+            customerRepository.findByIdentifier(identifier).ifPresent(customer ->
+                    otpService.generateAndSendOtp(customer.getPhone(), purpose, request.getChannel(), customer.getIdentity()));
+        }
+
+        return InitiatePhoneResponse.builder()
+                .phone(identifier)
+                .message("Verification code resent if eligible.")
+                .expiresInSeconds((long) expiryMins * 60)
+                .build();
     }
 }

@@ -23,5 +23,11 @@
     <include file="migrations/016-add-device-tracking-to-customers.xml" relativeToChangelogFile="true"/>
     <include file="migrations/017-add-review-fields-to-kyc-verifications.xml" relativeToChangelogFile="true"/>
     <include file="migrations/018-sync-sequences.xml" relativeToChangelogFile="true"/>
+    <include file="migrations/019-add-marketing-consent.xml" relativeToChangelogFile="true"/>
+    <include file="migrations/020-create-push-device-tokens.xml" relativeToChangelogFile="true"/>
+    <include file="migrations/021-create-customer-notifications.xml" relativeToChangelogFile="true"/>
+    <include file="migrations/022-create-ai-data-consents.xml" relativeToChangelogFile="true"/>
+    <include file="migrations/023-remove-demo-customer-data.xml" relativeToChangelogFile="true"/>
+    <include file="migrations/024-add-external-card-id-to-payment-cards.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>

@@ -7,6 +7,7 @@ import io.tranzfa.core.config.AppProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Profile;
 
 /**
  * Pluggable Spring Configuration for WebAuthn Provider.
@@ -17,6 +18,7 @@ public class WebAuthnProviderConfiguration {
 
     @Bean
     @Primary
+    @Profile("local")
     public WebAuthnProvider webAuthnProvider(
             AppProperties appProperties,
             YubicoWebAuthnProvider yubicoWebAuthnProvider,
@@ -25,6 +27,13 @@ public class WebAuthnProviderConfiguration {
         if (appProperties.passkey() != null && appProperties.passkey().mockMode()) {
             return mockWebAuthnProvider;
         }
+        return yubicoWebAuthnProvider;
+    }
+
+    @Bean
+    @Primary
+    @Profile("!local")
+    public WebAuthnProvider productionWebAuthnProvider(YubicoWebAuthnProvider yubicoWebAuthnProvider) {
         return yubicoWebAuthnProvider;
     }
 }

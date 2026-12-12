@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Tranzfa Bank</string>
+    <string name="notification_channel_name">Account updates</string>
+    <string name="notification_channel_description">Security and account activity updates from Tranzfa.</string>
+</resources>

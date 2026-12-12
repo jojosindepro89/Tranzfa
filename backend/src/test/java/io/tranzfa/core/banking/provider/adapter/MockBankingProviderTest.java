@@ -2,6 +2,9 @@ package io.tranzfa.core.banking.provider.adapter;
 
 import io.tranzfa.core.banking.provider.CreateAccountRequest;
 import io.tranzfa.core.banking.provider.CreateAccountResponse;
+import io.tranzfa.core.banking.provider.NameEnquiryRequest;
+import io.tranzfa.core.banking.provider.ProviderCardIssueRequest;
+import io.tranzfa.core.banking.provider.ProviderTransferRequest;
 import io.tranzfa.core.banking.provider.exception.IdentityVerificationFailedException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -36,8 +39,8 @@ class MockBankingProviderTest {
         CreateAccountResponse response = mockBankingProvider.createAccount(request);
 
         assertThat(response.accountNumber()).matches("^20\\d{8}$");
-        assertThat(response.bankCode()).isEqualTo("090286");
-        assertThat(response.bankName()).isEqualTo("Safe Haven Microfinance Bank");
+        assertThat(response.bankCode()).isEqualTo("090999");
+        assertThat(response.bankName()).isEqualTo("Tranzfa Digital Bank");
         assertThat(response.tierLevel()).isEqualTo(2);
         assertThat(response.identityId()).startsWith("mock_identity_");
         assertThat(response.externalAccountId()).startsWith("mock_acct_");
@@ -91,5 +94,24 @@ class MockBankingProviderTest {
         assertThat(response.accountNumber()).matches("^20\\d{8}$");
         assertThat(response.tierLevel()).isEqualTo(1);
         assertThat(response.identityId()).isNull();
+    }
+
+    @Test
+    @DisplayName("Should resolve mock name enquiry, execute transfer, and issue payment card")
+    void shouldSupportNameEnquiryTransferAndCardIssuing() {
+        var nameRes = mockBankingProvider.resolveAccountName(new NameEnquiryRequest("058", "0123456789"));
+        assertThat(nameRes.accountName()).contains("6789");
+
+        var txRes = mockBankingProvider.executeTransfer(ProviderTransferRequest.builder()
+                .idempotencyKey("k1").reference("r1").sourceAccountNumber("2011111111")
+                .destinationBankCode("058").destinationAccountNumber("0123456789")
+                .amountMinor(100_000L).currency("NGN").build());
+        assertThat(txRes.status()).isEqualTo("COMPLETED");
+        assertThat(txRes.feeMinor()).isEqualTo(1075L);
+
+        var cardRes = mockBankingProvider.issueCard(ProviderCardIssueRequest.builder()
+                .cardBrand("VERVE").cardType("VIRTUAL").cardholderName("Ada Okafor").dailyLimitMinor(5_000_000L).build());
+        assertThat(cardRes.maskedPan()).startsWith("5061 ");
+        assertThat(cardRes.status()).isEqualTo("ACTIVE");
     }
 }

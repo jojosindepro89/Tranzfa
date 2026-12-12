@@ -37,7 +37,7 @@ class MockOtpServiceTest {
     @BeforeEach
     void setUp() {
         appProperties = new AppProperties(
-                null, null, null,
+                null, null,
                 new AppProperties.Otp(10, true),
                 null, null, null, null
         );

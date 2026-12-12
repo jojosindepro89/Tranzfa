@@ -6,7 +6,6 @@ import java.util.Set;
 
 @ConfigurationProperties(prefix = "app")
 public record AppProperties(
-        SafeHaven safeHaven,
         Security security,
         Totp totp,
         Otp otp,
@@ -14,18 +13,6 @@ public record AppProperties(
         Banking banking,
         Async async,
         Passkey passkey) {
-
-    public record SafeHaven(
-            String baseUrl,
-            String clientId,
-            String clientAssertion,
-            String clientSecret,
-            String accountId,
-            String webhookSecret,
-            boolean mockMode,
-            String defaultBankCode,
-            String defaultBankName) {
-    }
 
     public record Security(
             int maxFailedAttempts,
@@ -54,7 +41,6 @@ public record AppProperties(
     }
 
     public record Banking(
-            double cbnAntiFraudThresholdNgn,
             double tier1DailyLimitNgn,
             double tier2DailyLimitNgn,
             double tier3DailyLimitNgn,

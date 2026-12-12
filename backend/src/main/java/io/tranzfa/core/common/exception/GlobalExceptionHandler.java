@@ -53,17 +53,6 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error(ex.getMessage()));
     }
 
-    @ExceptionHandler(SafeHavenApiException.class)
-    public ResponseEntity<ApiResponse<Map<String, Object>>> handleSafeHavenError(final SafeHavenApiException ex) {
-        log.error("SafeHaven BaaS API error: status={}, body={}", ex.getStatusCode(), ex.getResponseBody(), ex);
-        final Map<String, Object> errorDetails = new LinkedHashMap<>();
-        if (ex.getStatusCode() != null) errorDetails.put("upstreamStatus", ex.getStatusCode());
-        if (ex.getResponseBody() != null) errorDetails.put("upstreamResponse", ex.getResponseBody());
-
-        return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
-                .body(ApiResponse.error("SafeHaven BaaS upstream service failure: " + ex.getMessage(), errorDetails));
-    }
-
     @ExceptionHandler(ValidationException.class)
     public ResponseEntity<ApiResponse<Map<String, String>>> handleValidation(final ValidationException ex) {
         log.warn("Validation error: {}", ex.getMessage());
@@ -99,9 +88,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(io.tranzfa.core.banking.provider.exception.BankingProviderException.class)
     public ResponseEntity<ApiResponse<Void>> handleBankingProviderException(
             final io.tranzfa.core.banking.provider.exception.BankingProviderException ex) {
-        log.error("Banking rail provider failure: {}", ex.getMessage());
+        log.error("Banking provider request failed ({})", ex.getClass().getSimpleName());
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
-                .body(ApiResponse.error("Core banking provider failure: " + ex.getMessage()));
+                .body(ApiResponse.error("Banking provider request failed."));
     }
 
     @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)

@@ -61,6 +61,10 @@ public class Customer extends BaseEntity {
     @Column(name = "last_device_switch_at")
     private Instant lastDeviceSwitchAt;
 
+    @Column(name = "marketing_opt_in", nullable = false)
+    @Builder.Default
+    private boolean marketingOptIn = false;
+
     /**
      * Dynamically formats full name from first, middle, and last name without duplicate DB columns.
      */

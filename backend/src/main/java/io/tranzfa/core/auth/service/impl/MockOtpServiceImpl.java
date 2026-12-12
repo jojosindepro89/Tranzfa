@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
+import org.springframework.context.annotation.Profile;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -21,6 +22,7 @@ import java.time.temporal.ChronoUnit;
 @Service
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "app.otp.mock-mode", havingValue = "true")
+@Profile("local")
 public class MockOtpServiceImpl implements OtpService {
 
     public static final String DEFAULT_MOCK_OTP = "123456";
@@ -47,10 +49,7 @@ public class MockOtpServiceImpl implements OtpService {
 
         OtpToken saved = otpTokenRepository.save(otpToken);
 
-        log.info("=================================================================");
-        log.info("[MOCK OTP] Initiating OTP for recipient: {}, purpose: {}, channel: {}", recipient, purpose, channel);
-        log.info("[MOCK OTP] USE THIS CODE FOR VERIFICATION: {}", DEFAULT_MOCK_OTP);
-        log.info("=================================================================");
+        log.info("Local OTP challenge created for purpose {}.", purpose);
 
         return saved;
     }
@@ -58,8 +57,6 @@ public class MockOtpServiceImpl implements OtpService {
     @Override
     @Transactional
     public boolean verifyOtp(String recipient, String otpCode, OtpPurpose purpose) {
-        log.info("[MOCK OTP] Verifying OTP: {} for recipient: {}, purpose: {}", otpCode, recipient, purpose);
-
         if (!DEFAULT_MOCK_OTP.equals(otpCode)) {
             throw new UnauthorizedException("Invalid verification code. Please check and try again.");
         }
@@ -76,7 +73,7 @@ public class MockOtpServiceImpl implements OtpService {
             otpTokenRepository.save(otpToken);
         }
 
-        log.info("[MOCK OTP] Verification successful for recipient: {} (purpose: {})", recipient, purpose);
+        log.info("Local OTP challenge verified for purpose {}.", purpose);
         return true;
     }
 }

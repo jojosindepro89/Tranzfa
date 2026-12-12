@@ -29,7 +29,7 @@ class WebAuthnProviderConfigurationTest {
     @DisplayName("Should select MockWebAuthnProvider when mock-mode is enabled")
     void shouldSelectMockProviderWhenMockModeEnabled() {
         AppProperties.Passkey passkey = new AppProperties.Passkey("tranzfa.io", "Tranzfa", Set.of(), true, 300L);
-        AppProperties appProperties = new AppProperties(null, null, null, null, null, null, null, passkey);
+        AppProperties appProperties = new AppProperties(null, null, null, null, null, null, passkey);
 
         WebAuthnProvider provider = configuration.webAuthnProvider(appProperties, yubicoWebAuthnProvider, mockWebAuthnProvider);
 
@@ -40,7 +40,7 @@ class WebAuthnProviderConfigurationTest {
     @DisplayName("Should select YubicoWebAuthnProvider when mock-mode is disabled")
     void shouldSelectYubicoProviderWhenMockModeDisabled() {
         AppProperties.Passkey passkey = new AppProperties.Passkey("tranzfa.io", "Tranzfa", Set.of(), false, 300L);
-        AppProperties appProperties = new AppProperties(null, null, null, null, null, null, null, passkey);
+        AppProperties appProperties = new AppProperties(null, null, null, null, null, null, passkey);
 
         WebAuthnProvider provider = configuration.webAuthnProvider(appProperties, yubicoWebAuthnProvider, mockWebAuthnProvider);
 

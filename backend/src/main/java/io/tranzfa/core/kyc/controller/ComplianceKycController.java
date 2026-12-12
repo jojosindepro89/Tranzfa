@@ -20,15 +20,16 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/compliance/kyc")
 @RequiredArgsConstructor
-@Tag(name = "Compliance & KYC Management", description = "Back-office compliance operations for reviewing customer identity documents and Tier upgrades")
+@Tag(name = "KYC Review", description = "Restricted review operations for customer identity records")
 public class ComplianceKycController {
 
     private final KycService kycService;
 
     @PostMapping("/{verificationId}/review")
     @SecurityRequirement(name = "BearerAuth")
-    @Operation(summary = "Unified KYC Document Decision (Approve or Reject)",
-            description = "Allows compliance officers to approve or reject submitted KYC documents. Approving elevates customer to Tier 3 and raises transaction limits.")
+    @PreAuthorize("hasAnyAuthority('ROLE_COMPLIANCE_OFFICER', 'ROLE_SUPER_ADMIN')")
+    @Operation(summary = "Approve or reject a KYC record",
+            description = "A permitted staff role can approve or reject a submitted KYC record and update the configured customer tier.")
     public ResponseEntity<ApiResponse<KycReviewResponse>> reviewKyc(
             @PathVariable Long verificationId,
             @Valid @RequestBody KycReviewRequest request) {

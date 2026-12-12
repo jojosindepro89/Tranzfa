@@ -4,10 +4,15 @@ import io.tranzfa.core.account.model.entity.Account;
 import io.tranzfa.core.account.model.enums.AccountStatus;
 import io.tranzfa.core.account.model.enums.AccountType;
 import io.tranzfa.core.account.service.AccountService;
+import io.tranzfa.core.audit.service.AuditService;
 import io.tranzfa.core.auth.dto.AuthTokenResponse;
+import io.tranzfa.core.auth.dto.ChangePasswordRequest;
+import io.tranzfa.core.auth.dto.ForgotPasswordRequest;
 import io.tranzfa.core.auth.dto.InitiatePhoneRequest;
 import io.tranzfa.core.auth.dto.InitiatePhoneResponse;
 import io.tranzfa.core.auth.dto.PersonalDetailsRequest;
+import io.tranzfa.core.auth.dto.ResetPasswordRequest;
+import io.tranzfa.core.auth.dto.UpdateProfileRequest;
 import io.tranzfa.core.auth.dto.UploadDocumentRequest;
 import io.tranzfa.core.auth.dto.UserProfileResponse;
 import io.tranzfa.core.auth.dto.VerifyOtpRequest;
@@ -26,6 +31,8 @@ import io.tranzfa.core.auth.strategy.LoginStrategyFactory;
 import io.tranzfa.core.banking.provider.exception.IdentityVerificationFailedException;
 import io.tranzfa.core.common.exception.ConflictException;
 import io.tranzfa.core.config.AppProperties;
+import io.tranzfa.core.config.CbsProperties;
+import io.tranzfa.core.config.OrebanProperties;
 import io.tranzfa.core.kyc.model.entity.KycVerification;
 import io.tranzfa.core.kyc.repository.KycVerificationRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -70,6 +77,10 @@ class AuthServiceTest {
     private AuthHelper authHelper;
     @Mock
     private LoginStrategyFactory loginStrategyFactory;
+    @Mock
+    private CustomerNotificationService customerNotificationService;
+    @Mock
+    private AuditService auditService;
 
     private PasswordEncoder passwordEncoder;
     private AuthService authService;
@@ -78,9 +89,11 @@ class AuthServiceTest {
     void setUp() {
         passwordEncoder = new BCryptPasswordEncoder();
         AppProperties.Otp otpProps = new AppProperties.Otp(10, true);
-        AppProperties.SafeHaven shProps = new AppProperties.SafeHaven(
-                "https://api.sandbox.safehavenmfb.com", "cid", "assert", "sec", "acct", "wh", true, "090286", "Safe Haven Microfinance Bank");
-        AppProperties appProperties = new AppProperties(shProps, null, null, otpProps, null, null, null, null);
+        AppProperties appProperties = new AppProperties(null, null, otpProps, null, null, null, null);
+        CbsProperties cbsProps = new CbsProperties("mock", true, true, true, true);
+        OrebanProperties orebanProps = new OrebanProperties(
+                "", "", "", "", "", "090999", "Tranzfa Digital Bank",
+                "/a", "/b", "/c", "/d", "/e", "/f", 10, 25);
 
         authService = new io.tranzfa.core.auth.service.impl.AuthServiceImpl(
                 identityRepository,
@@ -95,7 +108,11 @@ class AuthServiceTest {
                 authHelper,
                 loginStrategyFactory,
                 passwordEncoder,
-                appProperties
+                appProperties,
+                cbsProps,
+                orebanProps,
+                customerNotificationService,
+                auditService
         );
     }
 
@@ -188,8 +205,8 @@ class AuthServiceTest {
                         .fullName("Sarah Chinyere Okonjo")
                         .email("sarah.okonjo@example.com")
                         .primaryAccountNumber("2001928374")
-                        .primaryBankCode("090286")
-                        .primaryBankName("Safe Haven Microfinance Bank")
+                        .primaryBankCode("090999")
+                        .primaryBankName("Tranzfa Digital Bank")
                         .isPinSet(false)
                         .build())
                 .build();
@@ -344,5 +361,129 @@ class AuthServiceTest {
 
         // Verify accountService.updateDailyLimits was NEVER called prematurely
         verify(accountService, never()).updateDailyLimits(any(), any());
+    }
+
+    @Test
+    @DisplayName("Should initiate password reset without enumerating unknown identifiers")
+    void shouldInitiatePasswordResetSafely() {
+        when(customerRepository.findByIdentifier("+2348099999999")).thenReturn(java.util.Optional.empty());
+        InitiatePhoneResponse unknownRes = authService.initiatePasswordReset(
+                ForgotPasswordRequest.builder().identifier("+2348099999999").build());
+        assertThat(unknownRes.getMessage()).contains("If an active account matches");
+        verify(otpService, never()).generateAndSendOtp(eq("+2348099999999"), any(), any(), any());
+
+        Identity id = Identity.builder().publicId("id_cust_99").identityType(IdentityType.CUSTOMER).build();
+        id.setId(99L);
+        Customer cust = Customer.builder().identity(id).phone("+2348012345678").email("ada@tranzfa.io").build();
+        when(customerRepository.findByIdentifier("ada@tranzfa.io")).thenReturn(java.util.Optional.of(cust));
+
+        InitiatePhoneResponse knownRes = authService.initiatePasswordReset(
+                ForgotPasswordRequest.builder().identifier("ada@tranzfa.io").build());
+        assertThat(knownRes.getMessage()).contains("If an active account matches");
+        verify(otpService).generateAndSendOtp(eq("+2348012345678"), eq(OtpPurpose.PASSWORD_RESET), any(), eq(id));
+    }
+
+    @Test
+    @DisplayName("Should reset password after verification token check and revoke active sessions")
+    void shouldResetPasswordAndRevokeSessions() {
+        Identity id = Identity.builder().publicId("id_cust_99").identityType(IdentityType.CUSTOMER).build();
+        id.setId(99L);
+        Customer cust = Customer.builder().identity(id).phone("+2348012345678").email("ada@tranzfa.io").build();
+        PasswordCredential cred = PasswordCredential.builder().identity(id).password("old-hash").failedAttempts(2).build();
+        io.tranzfa.core.auth.model.entity.Session activeSession = io.tranzfa.core.auth.model.entity.Session.builder()
+                .identity(id).refreshToken("hash").build();
+
+        when(customerRepository.findByIdentifier("ada@tranzfa.io")).thenReturn(java.util.Optional.of(cust));
+        when(passwordCredentialRepository.findByIdentityId(99L)).thenReturn(java.util.Optional.of(cred));
+        when(sessionRepository.findAllByIdentityIdAndRevokedAtIsNull(99L)).thenReturn(java.util.List.of(activeSession));
+
+        authService.resetPassword(ResetPasswordRequest.builder()
+                .identifier("ada@tranzfa.io")
+                .verificationToken("verified-jwt")
+                .newPassword("NewStrongPass123!")
+                .confirmPassword("NewStrongPass123!")
+                .build());
+
+        verify(jwtTokenProvider).validateVerificationToken("verified-jwt", "+2348012345678");
+        assertThat(passwordEncoder.matches("NewStrongPass123!", cred.getPassword())).isTrue();
+        assertThat(cred.getFailedAttempts()).isZero();
+        assertThat(activeSession.getRevokedAt()).isNotNull();
+        verify(auditService).record(eq(99L), eq("PASSWORD_RESET"), eq("IDENTITY"), eq("id_cust_99"), any());
+    }
+
+    @Test
+    @DisplayName("Should allow registration and login without CBS when accountOpeningOnRegistration is false")
+    void shouldRegisterWithoutCbsAccountWhenDeferred() {
+        CbsProperties deferredCbs = new CbsProperties("oreban", true, true, false, true);
+        OrebanProperties emptyOreban = new OrebanProperties(
+                "", "", "", "", "", "090999", "Tranzfa Digital Bank",
+                "/a", "/b", "/c", "/d", "/e", "/f", 10, 25);
+        AppProperties appProps = new AppProperties(null, null, new AppProperties.Otp(10, true), null, null, null, null);
+
+        AuthService deferredService = new io.tranzfa.core.auth.service.impl.AuthServiceImpl(
+                identityRepository, customerRepository, passwordCredentialRepository,
+                accountService, kycVerificationRepository, sessionRepository,
+                otpService, pinService, jwtTokenProvider, authHelper,
+                loginStrategyFactory, passwordEncoder, appProps, deferredCbs, emptyOreban,
+                customerNotificationService, auditService);
+
+        PersonalDetailsRequest req = PersonalDetailsRequest.builder()
+                .phone("+2348012345678")
+                .firstName("Chidi")
+                .lastName("Okonkwo")
+                .email("chidi@tranzfa.io")
+                .password("Password123!")
+                .build();
+
+        when(customerRepository.existsByPhone("+2348012345678")).thenReturn(false);
+        when(customerRepository.existsByEmail("chidi@tranzfa.io")).thenReturn(false);
+
+        Identity id = Identity.builder().publicId("id_def_1").identityType(IdentityType.CUSTOMER).status("ACTIVE").build();
+        id.setId(55L);
+        when(identityRepository.save(any(Identity.class))).thenReturn(id);
+        when(customerRepository.save(any(Customer.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(authHelper.issueTokensAndCreateSession(eq(id), any(), any(), any(), any()))
+                .thenReturn(AuthTokenResponse.builder()
+                        .accessToken("jwt-deferred")
+                        .user(UserProfileResponse.builder().fullName("Chidi Okonkwo").primaryAccountNumber(null).build())
+                        .build());
+
+        AuthTokenResponse res = deferredService.registerPersonalDetails(req);
+
+        assertThat(res.getAccessToken()).isEqualTo("jwt-deferred");
+        assertThat(res.getUser().getPrimaryAccountNumber()).isNull();
+        verify(accountService, never()).createAccount(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Should update customer profile and change password with current password check")
+    void shouldUpdateProfileAndChangePassword() {
+        Identity id = Identity.builder().publicId("id_cust_5").identityType(IdentityType.CUSTOMER).build();
+        id.setId(5L);
+        Customer cust = Customer.builder().identity(id).firstName("Old").lastName("Name").email("a@b.io").phone("+234801").build();
+        cust.setId(50L);
+
+        when(customerRepository.findByIdentityId(5L)).thenReturn(java.util.Optional.of(cust));
+        when(authHelper.buildUserProfile(id)).thenReturn(UserProfileResponse.builder().fullName("Ada Okafor").build());
+
+        UserProfileResponse updated = authService.updateProfile(id, UpdateProfileRequest.builder()
+                .firstName("Ada")
+                .lastName("Okafor")
+                .build());
+        assertThat(cust.getFirstName()).isEqualTo("Ada");
+        assertThat(updated.getFullName()).isEqualTo("Ada Okafor");
+
+        PasswordCredential cred = PasswordCredential.builder()
+                .identity(id)
+                .password(passwordEncoder.encode("CurrentPass1!"))
+                .build();
+        when(passwordCredentialRepository.findByIdentityId(5L)).thenReturn(java.util.Optional.of(cred));
+
+        authService.changePassword(id, ChangePasswordRequest.builder()
+                .currentPassword("CurrentPass1!")
+                .newPassword("NewPass99!")
+                .confirmPassword("NewPass99!")
+                .build());
+        assertThat(passwordEncoder.matches("NewPass99!", cred.getPassword())).isTrue();
     }
 }

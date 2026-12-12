@@ -17,21 +17,21 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
 
 @Slf4j
 @Component
 public class JwtTokenProvider {
 
-    private final AppProperties appProperties;
     private final SecretKey key;
     private final long accessTokenExpirationMs;
     private final long refreshTokenExpirationMs;
 
     public JwtTokenProvider(AppProperties appProperties) {
-        this.appProperties = appProperties;
-        String secret = appProperties.jwt() != null && appProperties.jwt().secret() != null
-                ? appProperties.jwt().secret()
-                : SecurityConstants.JWT_SECRET_DEFAULT_VALUE;
+        String secret = Objects.requireNonNull(appProperties.jwt(), "JWT configuration is required").secret();
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("JWT_SECRET must be configured before the service starts.");
+        }
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.accessTokenExpirationMs = appProperties.jwt() != null && appProperties.jwt().accessTokenExpirationMs() > 0
                 ? appProperties.jwt().accessTokenExpirationMs()
@@ -52,6 +52,7 @@ public class JwtTokenProvider {
 
         var builder = Jwts.builder()
                 .subject(username)
+                .claim("tokenType", "ACCESS")
                 .claim(SecurityConstants.USER_ID_CLAIM, identity.getId())
                 .claim("publicId", identity.getPublicId())
                 .claim("userType", identity.getIdentityType().name())
@@ -118,12 +119,11 @@ public class JwtTokenProvider {
             String targetPhone = expectedPhone != null ? expectedPhone.trim().replaceAll("[\\s\\-\\(\\)]", "") : "";
 
             if (!targetPhone.equalsIgnoreCase(tokenPhone)) {
-                log.warn("Phone verification token mismatch: expected [{}], token contained [{}]", targetPhone, tokenPhone);
+                log.warn("Phone verification token did not match the requested identity.");
                 throw new UnauthorizedException("Token phone number does not match registration phone number.");
             }
         } catch (JwtException | IllegalArgumentException e) {
-            log.warn("Phone verification token validation failed for phone [{}]: {} ({})",
-                    expectedPhone, e.getMessage(), e.getClass().getSimpleName());
+            log.warn("Phone verification token validation failed ({})", e.getClass().getSimpleName());
             throw new UnauthorizedException("Phone verification token has expired or is invalid. Please verify phone again.");
         }
     }
@@ -141,12 +141,28 @@ public class JwtTokenProvider {
             getClaims(token);
             return true;
         } catch (JwtException | IllegalArgumentException e) {
-            log.warn("Invalid JWT token: {}", e.getMessage());
+            log.warn("Invalid JWT token ({})", e.getClass().getSimpleName());
             return false;
         }
     }
 
     public long getAccessTokenExpirationSeconds() {
         return accessTokenExpirationMs / 1000;
+    }
+
+    public long getRefreshTokenExpirationSeconds() {
+        return refreshTokenExpirationMs / 1000;
+    }
+
+    public Long getRefreshTokenIdentityId(String token) {
+        try {
+            Claims claims = getClaims(token);
+            if (!"REFRESH".equals(claims.get("tokenType", String.class))) {
+                throw new UnauthorizedException("Invalid refresh token.");
+            }
+            return Long.valueOf(claims.getSubject());
+        } catch (JwtException | IllegalArgumentException exception) {
+            throw new UnauthorizedException("Invalid or expired refresh token.");
+        }
     }
 }

@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="023-remove-demo-customer-data" author="codex">
+        <comment>Remove the known demo customer and stale sample FX rates while preserving linked financial history</comment>
+        <sql splitStatements="false"><![CDATA[
+            DO $$
+            DECLARE
+                has_history BOOLEAN;
+            BEGIN
+                UPDATE permissions
+                   SET description = 'Review transactions held for internal risk investigation'
+                 WHERE id = 5
+                   AND name = 'transaction.hold_review'
+                   AND description = 'Review high-value transactions held under CBN anti-fraud rules';
+
+                INSERT INTO role_permissions (role_id, permission_id)
+                SELECT 2, 3
+                 WHERE EXISTS (SELECT 1 FROM roles WHERE id = 2 AND name = 'ROLE_COMPLIANCE_OFFICER')
+                   AND EXISTS (SELECT 1 FROM permissions WHERE id = 3 AND name = 'kyc.review')
+                   AND NOT EXISTS (
+                       SELECT 1 FROM role_permissions WHERE role_id = 2 AND permission_id = 3
+                   );
+
+                DELETE FROM fx_rates
+                 WHERE (pair = 'NGN_USD' AND rate = 0.00067000 AND spread_percent = 0.5000)
+                    OR (pair = 'USD_NGN' AND rate = 1492.50000000 AND spread_percent = 0.5000)
+                    OR (pair = 'USDC_USD' AND rate = 1.00000000 AND spread_percent = 0.1000)
+                    OR (pair = 'BTC_USD' AND rate = 64250.00000000 AND spread_percent = 0.2500)
+                    OR (pair = 'ETH_USD' AND rate = 3480.00000000 AND spread_percent = 0.2500)
+                    OR (pair = 'SOL_USD' AND rate = 145.20000000 AND spread_percent = 0.3000);
+
+                IF EXISTS (
+                    SELECT 1
+                      FROM identities i
+                      JOIN customers c ON c.identity_id = i.id
+                      JOIN accounts a ON a.customer_id = c.id
+                     WHERE i.id = 1
+                       AND i.public_id = 'usr_001'
+                       AND c.id = 1
+                       AND c.email = 'sarah.okonjo@tranzfa.io'
+                       AND c.phone = '+2348123456789'
+                       AND a.id = 1
+                       AND a.account_number = '2048591823'
+                ) THEN
+                    SELECT
+                        EXISTS (SELECT 1 FROM transactions WHERE customer_id = 1 OR account_id = 1)
+                        OR EXISTS (SELECT 1 FROM ledger_entries WHERE account_id = 1)
+                        OR EXISTS (SELECT 1 FROM bill_payments WHERE customer_id = 1)
+                        OR EXISTS (SELECT 1 FROM fx_swaps WHERE customer_id = 1)
+                        OR EXISTS (SELECT 1 FROM savings_goals WHERE customer_id = 1)
+                        OR EXISTS (SELECT 1 FROM vault_positions WHERE customer_id = 1)
+                        OR EXISTS (SELECT 1 FROM payment_cards WHERE customer_id = 1 OR account_id = 1)
+                        OR EXISTS (SELECT 1 FROM kyc_verifications WHERE customer_id = 1)
+                        OR EXISTS (SELECT 1 FROM audit_logs WHERE identity_id = 1)
+                    INTO has_history;
+
+                    DELETE FROM password_credentials WHERE identity_id = 1;
+                    DELETE FROM pin_credentials WHERE identity_id = 1;
+                    DELETE FROM passkey_credentials WHERE identity_id = 1;
+                    DELETE FROM otp_tokens WHERE identity_id = 1;
+                    DELETE FROM sessions WHERE identity_id = 1;
+                    DELETE FROM push_device_tokens WHERE identity_id = 1;
+                    DELETE FROM ai_data_consents WHERE identity_id = 1;
+
+                    IF has_history THEN
+                        UPDATE identities SET status = 'DISABLED' WHERE id = 1;
+                        UPDATE accounts SET status = 'FROZEN' WHERE id = 1 AND account_number = '2048591823';
+                        UPDATE external_account_mappings
+                           SET status = 'DISABLED'
+                         WHERE account_id = 1
+                           AND external_account_id IN ('sh_sub_acc_001_sarah', 'orb_sub_acc_001_sarah');
+                    ELSE
+                        DELETE FROM customer_notifications WHERE identity_id = 1;
+                        DELETE FROM external_account_mappings
+                         WHERE account_id = 1
+                           AND external_account_id IN ('sh_sub_acc_001_sarah', 'orb_sub_acc_001_sarah');
+                        DELETE FROM bill_payments WHERE customer_id = 1;
+                        DELETE FROM fx_swaps WHERE customer_id = 1;
+                        DELETE FROM savings_goals WHERE customer_id = 1;
+                        DELETE FROM vault_positions WHERE customer_id = 1;
+                        DELETE FROM payment_cards WHERE customer_id = 1 OR account_id = 1;
+                        DELETE FROM kyc_verifications WHERE customer_id = 1;
+                        DELETE FROM ledger_entries WHERE account_id = 1;
+                        DELETE FROM transactions WHERE customer_id = 1 OR account_id = 1;
+                        DELETE FROM accounts WHERE id = 1 AND account_number = '2048591823';
+                        DELETE FROM customers WHERE id = 1 AND email = 'sarah.okonjo@tranzfa.io';
+                        DELETE FROM identities WHERE id = 1 AND public_id = 'usr_001';
+                    END IF;
+                END IF;
+            END $$;
+        ]]></sql>
+    </changeSet>
+</databaseChangeLog>

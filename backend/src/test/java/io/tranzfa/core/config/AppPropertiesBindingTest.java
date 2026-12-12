@@ -11,15 +11,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = AppPropertiesBindingTest.TestConfig.class)
 @TestPropertySource(properties = {
-        "app.safe-haven.base-url=https://api.sandbox.safehavenmfb.com",
-        "app.safe-haven.client-id=sh_test_client",
-        "app.safe-haven.client-assertion=assertion",
-        "app.safe-haven.client-secret=secret",
-        "app.safe-haven.account-id=acct_001",
-        "app.safe-haven.webhook-secret=whsec_test",
-        "app.safe-haven.mock-mode=true",
-        "app.safe-haven.default-bank-code=090286",
-        "app.safe-haven.default-bank-name=Safe Haven Microfinance Bank",
         "app.security.max-failed-attempts=3",
         "app.security.lock-duration-minutes=15",
         "app.security.pin-history-size=3",
@@ -29,12 +20,11 @@ import static org.assertj.core.api.Assertions.assertThat;
         "app.totp.algorithm=SHA1",
         "app.otp.expiry-minutes=5",
         "app.otp.mock-mode=true",
-        "app.jwt.secret=tranzfa_super_secret_jwt_key_2026_fintech_production_signature_key_min_256_bits!",
+        "app.jwt.secret=test-only-jwt-secret-for-unit-tests-2026-never-use-in-production",
         "app.jwt.access-token-expiration-ms=900000",
         "app.jwt.refresh-token-expiration-ms=604800000",
         "app.jwt.mobile-ttl=432000000",
         "app.jwt.web-ttl=86400000",
-        "app.banking.cbn-anti-fraud-threshold-ngn=500000.0",
         "app.banking.tier1-daily-limit-ngn=50000.0",
         "app.banking.tier2-daily-limit-ngn=200000.0",
         "app.banking.tier3-daily-limit-ngn=10000000.0",
@@ -49,25 +39,57 @@ import static org.assertj.core.api.Assertions.assertThat;
         "app.passkey.rp-name=Tranzfa Core Banking",
         "app.passkey.origins=https://tranzfa.io,https://app.tranzfa.io",
         "app.passkey.mock-mode=true",
-        "app.passkey.timeout-seconds=300"
+        "app.passkey.timeout-seconds=300",
+        "app.cbs.provider=oreban",
+        "app.oreban.base-url=https://sandbox.oreban.ng",
+        "app.oreban.api-key=ob_test_key",
+        "app.banking.cbn.tier1-max-balance-ngn=300000.0",
+        "app.banking.cbn.tier2-max-balance-ngn=500000.0",
+        "app.sms.provider=termii",
+        "app.sms.sender-id=Tranzfa",
+        "app.vtu.pairgate.base-url=https://pairgate.com/api/v1"
 })
 class AppPropertiesBindingTest {
 
-    @EnableConfigurationProperties(AppProperties.class)
+    @EnableConfigurationProperties({
+            AppProperties.class,
+            CbsProperties.class,
+            OrebanProperties.class,
+            CbnComplianceProperties.class,
+            SmsProperties.class,
+            PairgateProperties.class
+    })
     static class TestConfig {
     }
 
     @Autowired
     private AppProperties appProperties;
+    @Autowired
+    private CbsProperties cbsProperties;
+    @Autowired
+    private OrebanProperties orebanProperties;
+    @Autowired
+    private CbnComplianceProperties cbnComplianceProperties;
+    @Autowired
+    private SmsProperties smsProperties;
+    @Autowired
+    private PairgateProperties pairgateProperties;
 
     @Test
-    @DisplayName("Should successfully bind AppProperties record from Spring properties via constructor binding")
+    @DisplayName("Should successfully bind AppProperties and CBN/Oreban integration records")
     void shouldBindAppPropertiesSuccessfully() {
         assertThat(appProperties).isNotNull();
-        assertThat(appProperties.safeHaven().mockMode()).isTrue();
         assertThat(appProperties.otp().mockMode()).isTrue();
         assertThat(appProperties.passkey().mockMode()).isTrue();
         assertThat(appProperties.passkey().rpId()).isEqualTo("tranzfa.io");
         assertThat(appProperties.banking().tier3DailyLimitNgn()).isEqualTo(10000000.0);
+        assertThat(cbsProperties.provider()).isEqualTo("oreban");
+        assertThat(cbsProperties.kycDelegatedToCbs()).isTrue();
+        assertThat(orebanProperties.baseUrl()).isEqualTo("https://sandbox.oreban.ng");
+        assertThat(cbnComplianceProperties.tier1MaxBalanceNgn()).isEqualTo(300000.0);
+        assertThat(cbnComplianceProperties.tier2MaxBalanceNgn()).isEqualTo(500000.0);
+        assertThat(smsProperties.provider()).isEqualTo("termii");
+        assertThat(smsProperties.senderId()).isEqualTo("Tranzfa");
+        assertThat(pairgateProperties.baseUrl()).isEqualTo("https://pairgate.com/api/v1");
     }
 }

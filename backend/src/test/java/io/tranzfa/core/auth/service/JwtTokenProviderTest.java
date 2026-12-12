@@ -22,13 +22,13 @@ class JwtTokenProviderTest {
     @BeforeEach
     void setUp() {
         AppProperties.Jwt jwtProps = new AppProperties.Jwt(
-                "tranzfa_super_secret_jwt_key_2026_fintech_production_signature_key_min_256_bits!",
+                "test-only-jwt-secret-for-unit-tests-2026-never-use-in-production",
                 3600000L,
                 86400000L,
                 432000000L,
                 86400000L
         );
-        AppProperties appProperties = new AppProperties(null, null, null, null, jwtProps, null, null, null);
+        AppProperties appProperties = new AppProperties(null, null, null, jwtProps, null, null, null);
         jwtTokenProvider = new JwtTokenProvider(appProperties);
 
         sampleIdentity = Identity.builder()

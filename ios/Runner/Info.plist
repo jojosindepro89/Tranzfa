@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Tranzfa Bank</string>
+	<string>Tranzfa</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>tranzfa_bank</string>
+	<string>Tranzfa</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -45,5 +45,19 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tel</string>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Tranzfa AI uses the microphone when you record voice notes for hands free banking help.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Tranzfa AI uses your photo library when you attach receipts, screenshots, or images for help.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Tranzfa AI uses the camera when you capture photos or receipts to attach in chat.</string>
 </dict>
 </plist>

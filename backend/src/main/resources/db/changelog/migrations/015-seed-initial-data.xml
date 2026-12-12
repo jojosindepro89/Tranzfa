@@ -124,13 +124,13 @@
             <column name="version" valueNumeric="0"/>
         </insert>
 
-        <!-- SEED EXTERNAL RAIL MAPPING (SafeHaven BaaS) -->
+        <!-- SEED EXTERNAL RAIL MAPPING (Oreban Core Banking) -->
         <insert tableName="external_account_mappings">
             <column name="account_id" valueNumeric="1"/>
-            <column name="provider" value="SAFEHAVEN"/>
-            <column name="external_account_id" value="sh_sub_acc_001_sarah"/>
+            <column name="provider" value="OREBAN"/>
+            <column name="external_account_id" value="orb_sub_acc_001_sarah"/>
             <column name="bank_code" value="090286"/>
-            <column name="bank_name" value="Safe Haven Microfinance Bank"/>
+            <column name="bank_name" value="Oreban Microfinance Bank"/>
             <column name="routing_code" value="090286"/>
             <column name="is_primary" valueBoolean="true"/>
             <column name="status" value="ACTIVE"/>

@@ -17,6 +17,7 @@ import io.tranzfa.core.auth.repository.IdentityRepository;
 import io.tranzfa.core.auth.repository.SessionRepository;
 import io.tranzfa.core.auth.repository.StaffUserRepository;
 import io.tranzfa.core.common.exception.ResourceNotFoundException;
+import io.tranzfa.core.common.exception.UnauthorizedException;
 import io.tranzfa.core.config.AppProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,7 +28,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.Collections;
 import java.util.List;
 
@@ -57,12 +57,21 @@ public class AuthHelper {
         if (userType == null || userType == IdentityType.CUSTOMER) {
             return customerRepository.findByIdentifier(cleanId)
                     .map(Customer::getIdentity)
-                    .orElseThrow(() -> new ResourceNotFoundException("No customer found matching identifier: " + identifier));
+                    .map(this::requireActiveIdentity)
+                    .orElseThrow(() -> new ResourceNotFoundException("No customer identity matched the supplied identifier."));
         } else {
             return staffUserRepository.findByIdentifier(cleanId)
                     .map(StaffUser::getIdentity)
-                    .orElseThrow(() -> new ResourceNotFoundException("No staff user found matching identifier: " + identifier));
+                    .map(this::requireActiveIdentity)
+                    .orElseThrow(() -> new ResourceNotFoundException("No staff identity matched the supplied identifier."));
         }
+    }
+
+    private Identity requireActiveIdentity(Identity identity) {
+        if (!"ACTIVE".equalsIgnoreCase(identity.getStatus())) {
+            throw new UnauthorizedException("This identity is not active.");
+        }
+        return identity;
     }
 
     @Transactional(readOnly = true)
@@ -156,13 +165,15 @@ public class AuthHelper {
             String ipAddress,
             String userAgent) {
 
-        // 1. CBN Single Active Device Rule: Revoke all existing active sessions for this identity
+        requireActiveIdentity(identity);
+
+        // Revoke existing active sessions for this identity.
         List<Session> activeSessions = sessionRepository.findAllByIdentityIdAndRevokedAtIsNull(identity.getId());
         if (!activeSessions.isEmpty()) {
             Instant now = Instant.now();
             activeSessions.forEach(s -> s.setRevokedAt(now));
             sessionRepository.saveAll(activeSessions);
-            log.info("Revoked {} previous active session(s) for identity ID: {} (CBN Single Active Device Rule)",
+            log.info("Revoked {} previous active session(s) for identity ID {}.",
                     activeSessions.size(), identity.getId());
         }
 
@@ -173,9 +184,8 @@ public class AuthHelper {
                     c.setLastDeviceSwitchAt(Instant.now());
                     if (appProperties.banking() != null) {
                         int hours = appProperties.banking().deviceSwitchCooldownHours();
-                        double limit = appProperties.banking().deviceSwitchCooldownLimitNgn();
-                        log.warn("Device switch detected for customer ID: {} (Old: {}, New: {}). CBN {}h limit cooldown of ₦{} activated.",
-                                c.getId(), c.getCurrentDeviceId(), deviceId, hours, limit);
+                        log.warn("Device switch detected for customer ID {}. A configured {} hour limit cooldown was activated.",
+                                c.getId(), hours);
                     }
                 }
                 c.setCurrentDeviceId(deviceId);
@@ -186,7 +196,12 @@ public class AuthHelper {
         UserProfileResponse profile = buildUserProfile(identity);
         String username = profile.getEmail() != null ? profile.getEmail() : profile.getPhone();
         List<String> authorities = identity.getIdentityType() == IdentityType.STAFF
-                ? List.of("ROLE_STAFF")
+                ? staffUserRepository.findByIdentityId(identity.getId())
+                        .map(staff -> staff.getRoles().stream()
+                                .map(role -> role.getName())
+                                .sorted()
+                                .toList())
+                        .orElse(List.of())
                 : List.of("ROLE_CUSTOMER");
 
         String accessToken = jwtTokenProvider.generateAccessToken(
@@ -207,7 +222,7 @@ public class AuthHelper {
                 .deviceName(deviceName)
                 .ipAddress(ipAddress)
                 .userAgent(userAgent)
-                .expiresAt(Instant.now().plus(30, ChronoUnit.DAYS))
+                .expiresAt(Instant.now().plusSeconds(jwtTokenProvider.getRefreshTokenExpirationSeconds()))
                 .build();
 
         sessionRepository.save(session);
@@ -241,7 +256,7 @@ public class AuthHelper {
         String challengeToken = jwtTokenProvider.generateVerificationToken(phone);
         String masked = maskRecipient(phone);
 
-        log.warn("New device authorization challenge triggered for customer ID: {} on device: {}", customer.getId(), deviceId);
+        log.warn("New device authorization challenge triggered for customer ID {}.", customer.getId());
 
         return AuthTokenResponse.builder()
                 .requiresOtp(true)

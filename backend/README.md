@@ -1,47 +1,43 @@
-# Tranzfa Core Banking Service
+# Tranzfa Backend Service
 
-Tranzfa Core Banking is a high-throughput, secure financial technology backend service engineered for retail banking, identity management, and Banking-as-a-Service (BaaS) infrastructure. It is built with Java 21 and Spring Boot, implementing Nigerian FinTech compliance, multi-factor authentication (3FA), and pluggable provider adapters.
-
----
-
-## Architecture Overview
-
-The system is organized into modular domain components:
-
-- **Authentication & Identity (`io.tranzfa.core.auth`)**: 3-Factor Authentication (3FA) framework combining Password, 4-digit Transaction PIN, SMS/TOTP OTP, and hardware-backed FIDO2 WebAuthn biometric passkeys (Apple Secure Enclave and Android Keystore).
-- **Core Banking & BaaS (`io.tranzfa.core.banking`)**: Pluggable BaaS integration with SafeHaven Microfinance Bank supporting NUBAN generation, BVN/NIN identity verification, and multi-currency sub-accounts.
-- **Account & Ledger Management (`io.tranzfa.core.account`)**: Retail savings accounts, balance tracking, and tiered transaction limit enforcement.
-- **KYC & Compliance (`io.tranzfa.core.kyc`)**: Tiered Know Your Customer pipeline with automated BVN validation and compliance review workflows for Tier 3 document verification.
-- **Common & Infrastructure (`io.tranzfa.core.common`, `io.tranzfa.core.config`)**: Standardized API responses, global exception mapping, Liquibase migrations, and security filters.
+This Java 21 and Spring Boot 4 service handles Tranzfa Digital Bank's customer authentication, 3FA/biometrics, SMS/Push notifications, CBN limit controls, transfers, cards, VTU billing, audit logging, and **Oreban Core Banking System (CBS)** integration. See `OREBAN_CBN_GUIDE.md` for full CBN compliance and Oreban onboarding steps.
 
 ---
 
-## Key Capabilities and Regulatory Controls
+## Current implementation
 
-### 1. Central Bank of Nigeria (CBN) Compliance
-- **Single Active Device Policy**: Each customer identity is strictly bound to a single active hardware device (`current_device_id`). Attempting to authenticate from an unrecognized device triggers an immediate step-up challenge requiring OTP verification.
-- **Device Switch Cooldown**: Upon switching devices, daily transfer limits are temporarily capped at NGN 20,000 for a 24-hour security cooldown window to prevent account takeovers.
+- **Authentication, password recovery & sessions**: JWT access tokens, rotating refresh tokens, single active mobile session, and `/api/v1/auth/password/{forgot,reset}` backed by `OtpServiceImpl` and `TermiiSmsDeliveryProvider` (fails closed when unconfigured).
+- **Oreban CBS Integration**: `OrebanBankingProvider` (`CBS_PROVIDER=oreban`) handles KYC/customer onboarding, NUBAN provisioning, name enquiry, interbank transfers, and card issuing, with `CbsWebhookController` (`POST /api/v1/webhooks/cbs/oreban`) reconciling async settlements and inflows. `MockBankingProvider` is strictly limited to `SPRING_PROFILES_ACTIVE=local` testing.
+- **KYC & CBN Limits**: `CbnLimitPolicyService` enforces CBN Tier 1/2/3 single-transaction, daily outflow, cumulative balance (₦300k / ₦500k / unlimited), and 24-hour ₦20,000 device-switch cooling-off rules.
+- **Notifications, VTU & AI support**: Firebase Cloud Messaging + Termii DND SMS, server-side Pairgate VTU proxy (`/api/v1/vtu/*`), and optional OpenAI assistant.
+- **Database**: PostgreSQL 17 schema managed by Liquibase (`001`–`024`) with transactional `ledger_entries`, `transactions`, `payment_cards`, `bill_payments`, `webhook_event_logs`, and `audit_logs`.
 
-### 2. Tiered KYC Limits
+---
+
+## Security foundations
+
+The service uses password hashing, account lock counters, bearer tokens, and server owned account provisioning. The presence of these controls does not establish regulatory compliance. Product limits and verification rules must be approved for the actual license, sponsor bank, and operating model.
+
+### Configured starter limits
 - **Tier 1**: Phone verification. Daily transfer limit: NGN 50,000. Maximum cumulative balance: NGN 300,000.
 - **Tier 2**: Verified Bank Verification Number (BVN) / National Identity Number (NIN). Daily transfer limit: NGN 200,000. Maximum cumulative balance: NGN 500,000.
 - **Tier 3**: Verified Government ID document (National ID, International Passport, Voter's Card, or Driver's License) + Proof of Address. Daily transfer limit: NGN 10,000,000. Unlimited balance.
 
-### 3. Anti-Brute Force and Lockout Protection
+### Login lockouts
 - **Password Credential**: 5 consecutive failed attempts trigger a 15-minute account lockout.
 - **Transaction PIN (Factor 3)**: 3 consecutive failed attempts trigger an independent 15-minute PIN lockout, preventing unauthorized funds movement.
 
 ---
 
-## Pluggable Provider Architecture
+## Provider selection
 
-The application uses Spring conditional bean loading (`@ConditionalOnProperty`) to decouple domain logic from third-party vendor integrations. Domain services never contain inline provider checks.
+The `local` Spring profile is the only profile that loads `MockBankingProvider` (local offline test simulator). Production and staging profiles select `OrebanBankingProvider` (`CBS_PROVIDER=oreban`) and real WebAuthn/Termii adapters, failing closed if secrets are missing.
 
-| Subsystem | Configuration Key | Mock Provider (`true`) | Live Provider (`false`) |
-| :--- | :--- | :--- | :--- |
-| **OTP Service** | `app.otp.mock-mode` | `MockOtpServiceImpl` (emits and accepts static code `123456`) | `OtpServiceImpl` (generates random TOTP, dispatches SMS via gateway) |
-| **BaaS Banking** | `app.safe-haven.mock-mode` | `MockBankingProvider` (generates valid test NUBANs, validates BVN format) | `SafeHavenBankingProvider` (calls SafeHaven MFB REST API) |
-| **FIDO2 Passkeys** | `app.passkey.mock-mode` | `MockWebAuthnProvider` (simulates attestation & assertion signatures) | `YubicoWebAuthnProvider` (validates CBOR, COSE keys, and sign counters) |
+| Subsystem | Local profile (`local` only) | Staging / Production profiles |
+| :--- | :--- | :--- |
+| OTP | Static test code (`123456`). | Generated 6-digit OTP via `TermiiSmsDeliveryProvider` (DND route). |
+| Account provisioning & Transfers | `MockBankingProvider` local simulator. | Calls `OrebanBankingProvider` (`CBS_PROVIDER=oreban`). |
+| Passkeys | Simulated local flow. | Yubico WebAuthn hardware verification. |
 
 ---
 
@@ -65,22 +61,25 @@ The application uses Spring conditional bean loading (`@ConditionalOnProperty`) 
 - Docker and Docker Compose (for PostgreSQL)
 - Maven 3.9+ (or use included `./mvnw`)
 
-### 1. Database Setup
-Start the local PostgreSQL container:
+### 1. Database setup
+Start PostgreSQL locally from the backend directory:
 
 ```bash
-docker run --name tranzfa-db -e POSTGRES_DB=tranzfa_local -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -p 5432:5432 -d postgres:16-alpine
+docker compose up -d db
 ```
 
 ### 2. Configuration Profiles
 Configuration settings reside in:
-- `src/main/resources/application.properties` (base production defaults)
+- `src/main/resources/application.properties` (base settings requiring explicit database, JWT, and partner URL values)
 - `src/main/resources/application-local.properties` (local development profile with mock modes enabled)
 
-To select the local profile, set:
-```properties
-spring.profiles.active=local
+Select the local profile explicitly and provide a local JWT signing secret:
+```bash
+export SPRING_PROFILES_ACTIVE=local
+export JWT_SECRET="$(openssl rand -base64 48)"
 ```
+
+The base profile does not activate local settings or provide fallback signing/provider secrets. The `local` profile has a local only signing key for convenience. Mock providers are loaded only in `local`; other profiles connect to Oreban CBS (`CBS_PROVIDER=oreban`) and Termii SMS (`SMS_PROVIDER=termii`).
 
 ### 3. Build and Test
 Run the full test suite (56 tests covering domain logic, auth strategies, and providers):
@@ -102,6 +101,25 @@ The service will start on port `8080`.
 - OpenAPI Specification: `http://localhost:8080/v3/api-docs`
 - Health Endpoint: `http://localhost:8080/actuator/health`
 
+### AI Assistant
+
+The authenticated assistant endpoint is `POST /api/v1/ai/chat`. It sends the
+current prompt and up to 12 recent chat messages to the OpenAI Responses API.
+Set `AI_ENABLED=true` and `OPENAI_API_KEY` in the backend deployment secret
+store; `OPENAI_MODEL` is optional. Never place the API key in Flutter build
+settings or source control.
+
+Customers choose whether account context may be used through
+`PUT /api/v1/ai/data-consent` with `{"approved": true|false}`. The backend saves
+that choice and only when enabled includes the current available balance,
+effective daily transfer limit, and KYC tier. Chat context is sent to OpenAI
+after the user chooses to use the AI. The app sends `store: false` and does not
+persist conversation messages. Transaction history is not connected. The AI
+is for financial education and app support; it is not a licensed adviser and
+cannot execute banking actions. Account context leaves this service for the AI
+provider. Keep the feature disabled for regulated customer data until data
+location and vendor controls have been reviewed by the institution.
+
 ---
 
 ## API Reference and Authentication Flows
@@ -109,16 +127,16 @@ The service will start on port `8080`.
 ### 1. Customer Onboarding Flow
 1. **Initiate Phone Onboarding**: `POST /api/v1/auth/initiate-phone`
    - Request: `{"phone": "+2348012345678"}`
-   - Action: Validates uniqueness and sends a 6-digit OTP.
+   - Action: Validates uniqueness and requests an OTP. The local profile uses a fixed test code. Other profiles fail closed until an OTP provider is connected.
 2. **Verify Phone OTP**: `POST /api/v1/auth/otp/verify`
    - Request: `{"identifier": "+2348012345678", "otpCode": "123456", "purpose": "REGISTRATION"}`
    - Action: Validates code and issues a signed JWT `verificationToken`.
 3. **Register Personal Details**: `POST /api/v1/auth/personal-details`
    - Request includes `phone`, `verificationToken`, names, BVN/NIN, date of birth, address, and device metadata.
    - Action: Creates customer identity, provisions a 10-digit NUBAN savings account, binds the device, and issues `accessToken` and `refreshToken`.
-4. **Upload KYC Document**: `POST /api/v1/auth/upload-document` (Bearer Auth)
+4. **Submit KYC Document Details**: `POST /api/v1/auth/upload-document` (Bearer Auth)
    - Request includes document type, ID number, and image URLs.
-   - Action: Submits document for Tier 3 compliance review.
+   - Action: Stores document references for review. This endpoint does not upload files or implement a complete KYC provider workflow.
 
 ### 2. Dedicated Login Endpoints
 
@@ -185,7 +203,7 @@ Tranzfa supports 4 distinct login methods through `POST /api/v1/auth/login`:
 - `POST /api/v1/auth/logout`: Revokes active refresh token session.
 
 ### 6. Back-Office Compliance Operations
-- `POST /api/v1/compliance/kyc/{verificationId}/review`: Approves or rejects submitted KYC documents, upgrading customer to Tier 3 on approval.
+- `POST /api/v1/compliance/kyc/{verificationId}/review`: Available only to identities with `ROLE_COMPLIANCE_OFFICER` or `ROLE_SUPER_ADMIN`. It approves or rejects submitted KYC records and updates the configured tier.
 
 ---
 
@@ -216,7 +234,7 @@ The application uses a centralized exception resolver (`GlobalExceptionHandler`)
 - **404 Not Found**: Customer, identity, or account records not found.
 - **405 Method Not Allowed**: Unsupported HTTP methods.
 - **409 Conflict**: Duplicate phone, email, or database constraint violations.
-- **502 Bad Gateway**: Third-party provider API failures (SafeHaven MFB, SMS aggregators).
+- **502 Bad Gateway**: Third-party provider API failures (Oreban CBS, Pairgate, SMS aggregators).
 - **500 Internal Server Error**: Unexpected application errors.
 
 Standard error response envelope:

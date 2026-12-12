@@ -1,6 +1,6 @@
 {
-    "name": "tranzfa_bank",
-    "short_name": "tranzfa_bank",
+    "name": "Tranzfa",
+    "short_name": "Tranzfa",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

@@ -9,12 +9,17 @@ import io.tranzfa.core.auth.service.OtpService;
 import io.tranzfa.core.common.exception.UnauthorizedException;
 import io.tranzfa.core.common.util.CodeGenerationUtil;
 import io.tranzfa.core.config.AppProperties;
+import io.tranzfa.core.notification.service.SmsDeliveryProvider;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
@@ -26,19 +31,25 @@ public class OtpServiceImpl implements OtpService {
 
     private final OtpTokenRepository otpTokenRepository;
     private final AppProperties appProperties;
+    private final ObjectProvider<SmsDeliveryProvider> smsDeliveryProvider;
 
     @Override
     @Transactional
     public OtpToken generateAndSendOtp(String recipient, OtpPurpose purpose, OtpChannel channel, Identity identity) {
+        SmsDeliveryProvider smsProvider = smsDeliveryProvider.getIfAvailable();
+        if (smsProvider == null) {
+            log.error("OTP delivery requested without configured SMS provider (purpose={}, channel={})", purpose, channel);
+            throw new IllegalStateException("OTP delivery provider is not configured. Configure SMS_PROVIDER=termii and TERMII_API_KEY.");
+        }
+
         int expiryMinutes = appProperties.otp() != null && appProperties.otp().expiryMinutes() > 0
                 ? appProperties.otp().expiryMinutes()
-                : 10;
+                : 5;
 
-        String code = CodeGenerationUtil.generateOtp(6);
-
-        OtpToken otpToken = OtpToken.builder()
+        String code = CodeGenerationUtil.generate6DigitOtp();
+        OtpToken token = OtpToken.builder()
                 .identity(identity)
-                .recipient(recipient)
+                .recipient(recipient.trim())
                 .otpCode(code)
                 .purpose(purpose)
                 .channel(channel != null ? channel : OtpChannel.SMS)
@@ -46,31 +57,43 @@ public class OtpServiceImpl implements OtpService {
                 .isVerified(false)
                 .build();
 
-        OtpToken saved = otpTokenRepository.save(otpToken);
+        OtpToken saved = otpTokenRepository.save(token);
 
-        // Simulated SMS / Push notification dispatch
-        log.info("=================================================================");
-        log.info(">> [OTP DISPATCH] Recipient: {}, Purpose: {}, Channel: {}, Code: {}",
-                recipient, purpose, channel, code);
-        log.info("=================================================================");
+        String smsText = String.format(
+                "Your Tranzfa verification code is %s. Valid for %d minutes. Never share this code with anyone.",
+                code, expiryMinutes);
+        smsProvider.sendSms(recipient.trim(), smsText);
 
+        log.info("OTP challenge persisted and dispatched for purpose {}.", purpose);
         return saved;
     }
 
     @Override
     @Transactional
     public boolean verifyOtp(String recipient, String otpCode, OtpPurpose purpose) {
-        OtpToken otpToken = otpTokenRepository
-                .findTopByRecipientAndOtpCodeAndPurposeAndIsVerifiedFalseOrderByCreatedOnDesc(recipient, otpCode, purpose)
-                .orElseThrow(() -> new UnauthorizedException("Invalid verification code. Please check and try again."));
+        if (StringUtils.isBlank(otpCode)) {
+            throw new UnauthorizedException("Verification code is required.");
+        }
 
-        if (otpToken.isExpired()) {
+        OtpToken token = otpTokenRepository
+                .findTopByRecipientAndPurposeAndIsVerifiedFalseOrderByCreatedOnDesc(recipient.trim(), purpose)
+                .orElseThrow(() -> new UnauthorizedException("No active verification code found. Please request a new code."));
+
+        if (token.isExpired()) {
             throw new UnauthorizedException("Verification code has expired. Please request a new code.");
         }
 
-        otpToken.setVerified(true);
-        otpTokenRepository.save(otpToken);
-        log.info("OTP successfully verified for recipient: {} (purpose: {})", recipient, purpose);
+        boolean matches = MessageDigest.isEqual(
+                otpCode.trim().getBytes(StandardCharsets.UTF_8),
+                token.getOtpCode().trim().getBytes(StandardCharsets.UTF_8));
+
+        if (!matches) {
+            throw new UnauthorizedException("Invalid verification code. Please check and try again.");
+        }
+
+        token.setVerified(true);
+        otpTokenRepository.save(token);
+        log.info("OTP challenge verified for purpose {}.", purpose);
         return true;
     }
 }

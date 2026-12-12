@@ -99,8 +99,8 @@ public class AccountServiceImpl implements AccountService {
             kycVerificationRepository.save(kycVerification);
         }
 
-        log.info("Successfully created {} account [{}] for customer ID {} via banking provider [{}]",
-                savedAccount.getAccountType(), savedAccount.getAccountNumber(), customer.getId(), bankingProvider.getProviderName());
+        log.info("Created {} account through provider {}.",
+                savedAccount.getAccountType(), bankingProvider.getProviderName());
 
         return savedAccount;
     }

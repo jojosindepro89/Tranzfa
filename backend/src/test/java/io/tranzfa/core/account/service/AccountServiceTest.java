@@ -80,16 +80,16 @@ class AccountServiceTest {
 
         CreateAccountResponse providerResponse = CreateAccountResponse.builder()
                 .accountNumber("2048591823")
-                .bankCode("090286")
-                .bankName("Safe Haven Microfinance Bank")
-                .externalAccountId("sh_acct_8829103948")
-                .externalCustomerId("sh_cust_99201928")
-                .identityId("sh_id_772635418293")
+                .bankCode("090999")
+                .bankName("Tranzfa Digital Bank")
+                .externalAccountId("ob_acct_8829103948")
+                .externalCustomerId("ob_cust_99201928")
+                .identityId("ob_id_772635418293")
                 .tierLevel(2)
                 .metadataJson("{\"status\":\"active\"}")
                 .build();
 
-        when(bankingProvider.getProviderName()).thenReturn("SAFEHAVEN");
+        when(bankingProvider.getProviderName()).thenReturn("OREBAN");
         when(bankingProvider.createAccount(any(CreateAccountRequest.class))).thenReturn(providerResponse);
 
         Account savedAccount = Account.builder()
@@ -122,10 +122,10 @@ class AccountServiceTest {
         ArgumentCaptor<ExternalAccountMapping> mappingCaptor = ArgumentCaptor.forClass(ExternalAccountMapping.class);
         verify(externalAccountMappingRepository).save(mappingCaptor.capture());
         ExternalAccountMapping capturedMapping = mappingCaptor.getValue();
-        assertThat(capturedMapping.getProvider()).isEqualTo("SAFEHAVEN");
-        assertThat(capturedMapping.getBankCode()).isEqualTo("090286");
-        assertThat(capturedMapping.getBankName()).isEqualTo("Safe Haven Microfinance Bank");
-        assertThat(capturedMapping.getExternalAccountId()).isEqualTo("sh_acct_8829103948");
+        assertThat(capturedMapping.getProvider()).isEqualTo("OREBAN");
+        assertThat(capturedMapping.getBankCode()).isEqualTo("090999");
+        assertThat(capturedMapping.getBankName()).isEqualTo("Tranzfa Digital Bank");
+        assertThat(capturedMapping.getExternalAccountId()).isEqualTo("ob_acct_8829103948");
 
         ArgumentCaptor<KycVerification> kycCaptor = ArgumentCaptor.forClass(KycVerification.class);
         verify(kycVerificationRepository).save(kycCaptor.capture());

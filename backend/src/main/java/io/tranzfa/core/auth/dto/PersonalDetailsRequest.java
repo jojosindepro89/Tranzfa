@@ -52,4 +52,7 @@ public class PersonalDetailsRequest {
 
     @Schema(description = "Temporary verification token from phone OTP step")
     private String verificationToken;
+
+    @Schema(description = "Optional explicit marketing consent. Defaults to false.", example = "false")
+    private boolean marketingOptIn;
 }
