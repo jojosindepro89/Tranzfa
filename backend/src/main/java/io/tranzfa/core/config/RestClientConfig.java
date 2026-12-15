@@ -13,15 +13,15 @@ public class RestClientConfig {
 
     private final OrebanProperties orebanProperties;
     private final SmsProperties smsProperties;
-    private final PairgateProperties pairgateProperties;
+    private final VtuProperties vtuProperties;
 
     public RestClientConfig(
             OrebanProperties orebanProperties,
             SmsProperties smsProperties,
-            PairgateProperties pairgateProperties) {
+            VtuProperties vtuProperties) {
         this.orebanProperties = orebanProperties;
         this.smsProperties = smsProperties;
-        this.pairgateProperties = pairgateProperties;
+        this.vtuProperties = vtuProperties;
     }
 
     @Bean
@@ -48,10 +48,23 @@ public class RestClientConfig {
     }
 
     @Bean
-    public RestClient pairgateRestClient() {
-        String baseUrl = StringUtils.isNotBlank(pairgateProperties.baseUrl())
-                ? pairgateProperties.baseUrl().trim()
-                : "https://pairgate.com/api/v1";
+    public RestClient vtuRestClient() {
+        String configuredBase = StringUtils.isNotBlank(vtuProperties.baseUrl())
+                ? vtuProperties.baseUrl().trim().replaceAll("/+$", "")
+                : "";
+        String secret = StringUtils.defaultString(vtuProperties.secretKey()).trim();
+        String baseUrl;
+        if (StringUtils.isBlank(configuredBase)) {
+            baseUrl = secret.startsWith("vtu_sk_live_")
+                    ? "https://api.vtu.ng/v1"
+                    : "https://sandbox.vtu.ng/v1";
+        } else if (secret.startsWith("vtu_sk_test_") && configuredBase.contains("api.vtu.ng")) {
+            baseUrl = "https://sandbox.vtu.ng/v1";
+        } else if (secret.startsWith("vtu_sk_live_") && configuredBase.contains("sandbox.vtu.ng")) {
+            baseUrl = "https://api.vtu.ng/v1";
+        } else {
+            baseUrl = configuredBase;
+        }
         return buildClient(baseUrl, 10, 25);
     }
 

@@ -24,7 +24,7 @@ import java.util.Map;
 @RequestMapping("/api/v1/vtu")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "BearerAuth")
-@Tag(name = "VTU & Bill Payments", description = "Authenticated server-side Pairgate bill payment proxy and customer ledger debiting")
+@Tag(name = "VTU & Bill Payments", description = "Authenticated server-side VTU.ng bill payment proxy and customer ledger debiting")
 public class VtuController {
 
     private final VtuProxyService vtuProxyService;

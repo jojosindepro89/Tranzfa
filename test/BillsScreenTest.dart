@@ -26,12 +26,12 @@ Widget _wrapWithBanking(Widget child, {BankingService? service}) {
 void main() {
   setUp(() {
     VtuService.clearCatalog();
-    VtuService.resetPairgateDebugConfig();
+    VtuService.resetVtuDebugConfig();
   });
 
   tearDown(() {
     VtuService.clearCatalog();
-    VtuService.resetPairgateDebugConfig();
+    VtuService.resetVtuDebugConfig();
   });
 
   group('BillsScreen', () {
@@ -372,96 +372,85 @@ void main() {
     });
   });
 
-  group('Pairgate VtuService adapter', () {
-    test('populates data providers from categories, retries 429, and falls back past empty SME', () async {
-      VtuService.configurePairgateForDebug(
-        apiKey: 'PG_test_mock_key',
-        baseUrl: 'https://pairgate.com/api/v1',
+  group('VTU.ng VtuService adapter', () {
+    test('populates data providers from catalog, retries 429, and falls back on 403 invalid_scope', () async {
+      VtuService.configureVtuForDebug(
+        secretKey: 'vtu_sk_test_mock_key',
+        publicKey: 'vtu_pk_test_mock_key',
+        baseUrl: 'https://sandbox.vtu.ng/v1',
       );
       var planAttempts = 0;
-      var categoriesCalls = 0;
+      var catalogCalls = 0;
 
       VtuService.httpClient = MockClient((request) async {
-        expect(request.headers['Authorization'], 'Bearer PG_test_mock_key');
-        if (request.url.path.endsWith('/data-plans/categories')) {
-          categoriesCalls++;
+        expect(request.headers['Authorization'], 'Bearer vtu_sk_test_mock_key');
+        if (request.url.path.endsWith('/bills/catalog')) {
+          catalogCalls++;
+          final type = request.url.queryParameters['type'];
+          if (type == 'data') {
+            return http.Response(
+              jsonEncode({
+                'data': [
+                  {
+                    'type': 'data',
+                    'name': 'Data',
+                    'providers': [
+                      {'slug': 'mtn', 'name': 'MTN Nigeria', 'label': 'MTN'},
+                      {'slug': 't2mobile', 'name': 'T2mobile Nigeria', 'label': 'T2mobile'},
+                    ],
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          if (type == 'airtime') {
+            return http.Response(
+              jsonEncode({
+                'error': {
+                  'code': 'invalid_scope',
+                  'message': 'This API key does not have bills:read.',
+                },
+              }),
+              403,
+            );
+          }
+        }
+        if (request.url.path.endsWith('/bills/data-plans')) {
+          planAttempts++;
+          if (planAttempts == 1) {
+            return http.Response(
+              jsonEncode({'message': 'Too many requests'}),
+              429,
+            );
+          }
+          expect(request.url.queryParameters['network'], 'mtn');
           return http.Response(
             jsonEncode({
-              'code': 200,
-              'status': 'success',
               'data': [
                 {
-                  'provider_id': 'uuid-mtn',
-                  'provider_name': 'MTN',
-                  'service_type': 'data',
-                  'plan_type': 'SME',
-                },
-                {
-                  'provider_id': 'uuid-mtn',
-                  'provider_name': 'MTN',
-                  'service_type': 'data',
-                  'plan_type': 'GIFTING',
-                },
-                {
-                  'provider_id': 'uuid-mtn',
-                  'provider_name': 'MTN',
-                  'service_type': 'data',
-                  'plan_type': 'CG',
+                  'variation_code': 'sbx_mtn-1gb-350',
+                  'name': 'MTN 1GB Daily',
+                  'amount': 500,
+                  'fixed_price': true,
                 },
               ],
             }),
             200,
           );
         }
-        if (request.url.path.endsWith('/data-plans')) {
-          planAttempts++;
-          if (planAttempts == 1) {
-            return http.Response(
-              jsonEncode({'code': 201, 'status': 'error', 'message': 'Too many'}),
-              429,
-            );
-          }
-          final planType = request.url.queryParameters['plan_type'];
-          if (planType == 'GIFTING') {
-            return http.Response(
-              jsonEncode({
-                'code': 200,
-                'status': 'success',
-                'data': {
-                  'MTN': [
-                    {
-                      'plan_id': '364',
-                      'name': '75MB',
-                      'price': 80,
-                      'duration': 1,
-                    },
-                  ],
-                },
-              }),
-              200,
-            );
-          }
-          if (planType == 'SME') {
-            return http.Response(
-              jsonEncode({
-                'code': 200,
-                'status': 'success',
-                'data': {'MTN': []},
-              }),
-              200,
-            );
-          }
-        }
-        if (request.url.path.endsWith('/cable-plans')) {
+        if (request.url.path.endsWith('/bills/cable-packages')) {
+          expect(request.url.queryParameters['provider'], 'dstv');
           return http.Response(
             jsonEncode({
-              'code': 200,
-              'status': 'success',
-              'data': {
-                'DSTV': [
-                  {'plan_id': '67', 'name': 'DSTV Starter', 'price': 6000},
-                ],
-              },
+              'data': [
+                {
+                  'variation_code': 'sbx_dstv-compact',
+                  'name': 'DStv Compact',
+                  'amount': 15700,
+                  'fixed_price': true,
+                },
+              ],
             }),
             200,
           );
@@ -470,87 +459,81 @@ void main() {
       });
 
       final dataProviders = await VtuService.fetchProviders(VtuCategory.data);
-      expect(categoriesCalls, 1);
-      expect(dataProviders.length, 1);
+      expect(catalogCalls, 1);
+      expect(dataProviders.length, 2);
       expect(dataProviders.first.code, 'mtn');
-      expect(VtuService.getDataPlanTypes('mtn'), ['GIFTING', 'CG', 'SME']);
+      expect(dataProviders.last.code, 't2mobile');
+
+      final airtimeProviders = await VtuService.fetchProviders(VtuCategory.airtime);
+      expect(airtimeProviders.map((p) => p.code), ['mtn', 'glo', 'airtel', 't2mobile']);
 
       final dataPlans = await VtuService.fetchPackages(
         category: VtuCategory.data,
         providerCode: 'mtn',
       );
-      expect(planAttempts, 2); // 1st hit 429, retried and got GIFTING
+      expect(planAttempts, 2); // 1st hit 429, retried cleanly
       expect(dataPlans.length, 1);
-      expect(dataPlans.first.planId, '364');
-      expect(dataPlans.first.name, '75MB (GIFTING)');
-      expect(dataPlans.first.validity, '1 Day');
-      expect(VtuService.activeDataPlanTypeFor('mtn'), 'GIFTING');
-
-      // Explicit SME request returns empty while preserving GIFTING bucket separately
-      final smePlans = await VtuService.fetchPackages(
-        category: VtuCategory.data,
-        providerCode: 'mtn',
-        planType: 'SME',
-      );
-      expect(smePlans, isEmpty);
-      expect(VtuService.getDataPlans('mtn', planType: 'GIFTING').length, 1);
+      expect(dataPlans.first.planId, 'sbx_mtn-1gb-350');
+      expect(dataPlans.first.name, 'MTN 1GB Daily');
+      expect(dataPlans.first.price, 500);
 
       final cablePlans = await VtuService.fetchPackages(
         category: VtuCategory.cableTv,
         providerCode: 'dstv',
       );
       expect(cablePlans.length, 1);
-      expect(cablePlans.first.planId, '67');
-      expect(cablePlans.first.name, 'DSTV Starter');
+      expect(cablePlans.first.planId, 'sbx_dstv-compact');
+      expect(cablePlans.first.name, 'DStv Compact');
     });
 
-    test('validates electricity and cable accounts and extracts electricity token on purchase', () async {
-      VtuService.configurePairgateForDebug(
-        apiKey: 'PG_test_mock_key',
-        baseUrl: 'https://pairgate.com/api/v1',
+    test('validates electricity and cable accounts and extracts electricity_token on purchase', () async {
+      VtuService.configureVtuForDebug(
+        secretKey: 'vtu_sk_test_mock_key',
+        publicKey: 'vtu_pk_test_mock_key',
+        baseUrl: 'https://sandbox.vtu.ng/v1',
       );
       VtuService.httpClient = MockClient((request) async {
         final body = jsonDecode(request.body) as Map<String, dynamic>;
-        if (request.url.path.endsWith('/electricity/verify')) {
-          expect(body['provider_id'], 'ikedc');
-          expect(body['meter_number'], '1234567890');
-          expect(body['meter_type'], 1);
+        if (request.url.path.endsWith('/bills/electricity/verify-meter')) {
+          expect(body['disco_slug'], 'ikedc');
+          expect(body['meter_number'], '12345671234');
+          expect(body['meter_type'], 'prepaid');
           return http.Response(
             jsonEncode({
-              'code': 200,
-              'status': 'success',
-              'data': {'status': true, 'customer_name': 'JANE DOE'},
+              'message': 'Meter verified successfully.',
+              'verification': {'customer_name': 'JANE DOE', 'meter_type': 'prepaid'},
             }),
             200,
           );
         }
-        if (request.url.path.endsWith('/cable/verify')) {
-          expect(body['provider_id'], 'dstv');
-          expect(body['smartcard'], '7012345678');
+        if (request.url.path.endsWith('/bills/cable-tv/verify-smartcard')) {
+          expect(body['provider'], 'dstv');
+          expect(body['smartcard_number'], '10001234');
           return http.Response(
             jsonEncode({
-              'code': 200,
-              'status': 'success',
-              'data': {'status': true, 'customer_name': 'JOHN DOE'},
+              'message': 'Smartcard verified successfully.',
+              'verification': {'customer_name': 'JOHN DOE'},
             }),
             200,
           );
         }
-        if (request.url.path.endsWith('/electricity/purchase')) {
-          expect(body['provider_id'], 'ikedc');
-          expect(body['meter_type'], 1);
+        if (request.url.path.endsWith('/bills/electricity')) {
+          expect(request.headers['Idempotency-Key'], isNotEmpty);
+          expect(body['disco_slug'], 'ikedc');
+          expect(body['meter_type'], 'prepaid');
           expect(body['amount'], 5000);
           return http.Response(
             jsonEncode({
-              'code': 200,
-              'status': 'success',
-              'message': 'Electricity token generated successfully',
-              'data': {
-                'reference_code': 'PG_REF_12345',
-                'pin': '4521-8932-1209-7743',
+              'message': 'Your electricity token has been generated.',
+              'transaction': {
+                'reference': 'SBX_REF_12345',
+                'status': {'value': 'completed', 'is_final': true},
+                'metadata': {
+                  'electricity_token': '4521-8932-1209-7743',
+                },
               },
             }),
-            200,
+            201,
           );
         }
         return http.Response('Not found', 404);
@@ -558,7 +541,7 @@ void main() {
 
       final meterCheck = await VtuService.validateCustomerAccount(
         serviceCode: 'ikedc',
-        accountNumber: '1234567890',
+        accountNumber: '12345671234',
         type: 'prepaid',
       );
       expect(meterCheck.isValid, isTrue);
@@ -566,7 +549,7 @@ void main() {
 
       final cableCheck = await VtuService.validateCustomerAccount(
         serviceCode: 'dstv',
-        accountNumber: '7012345678',
+        accountNumber: '10001234',
         type: 'smartcard',
       );
       expect(cableCheck.isValid, isTrue);
@@ -574,13 +557,13 @@ void main() {
 
       final purchase = await VtuService.payElectricityBill(
         discoCode: 'ikedc',
-        meterNumber: '1234567890',
+        meterNumber: '12345671234',
         meterType: 'prepaid',
         amount: 5000,
         customerPhone: '+2348000000000',
       );
       expect(purchase.success, isTrue);
-      expect(purchase.reference, 'PG_REF_12345');
+      expect(purchase.reference, 'SBX_REF_12345');
       expect(purchase.token, '4521-8932-1209-7743');
     });
 

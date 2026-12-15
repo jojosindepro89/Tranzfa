@@ -47,7 +47,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         "app.banking.cbn.tier2-max-balance-ngn=500000.0",
         "app.sms.provider=termii",
         "app.sms.sender-id=Tranzfa",
-        "app.vtu.pairgate.base-url=https://pairgate.com/api/v1"
+        "app.vtu.provider=vtung",
+        "app.vtu.base-url=https://sandbox.vtu.ng/v1"
 })
 class AppPropertiesBindingTest {
 
@@ -57,7 +58,7 @@ class AppPropertiesBindingTest {
             OrebanProperties.class,
             CbnComplianceProperties.class,
             SmsProperties.class,
-            PairgateProperties.class
+            VtuProperties.class
     })
     static class TestConfig {
     }
@@ -73,7 +74,7 @@ class AppPropertiesBindingTest {
     @Autowired
     private SmsProperties smsProperties;
     @Autowired
-    private PairgateProperties pairgateProperties;
+    private VtuProperties vtuProperties;
 
     @Test
     @DisplayName("Should successfully bind AppProperties and CBN/Oreban integration records")
@@ -92,6 +93,7 @@ class AppPropertiesBindingTest {
         assertThat(smsProperties.senderId()).isEqualTo("Tranzfa");
         assertThat(smsProperties.notificationsEnabled()).isFalse();
         assertThat(smsProperties.notificationTypes()).containsExactlyInAnyOrder("transaction", "security", "account");
-        assertThat(pairgateProperties.baseUrl()).isEqualTo("https://pairgate.com/api/v1");
+        assertThat(vtuProperties.provider()).isEqualTo("vtung");
+        assertThat(vtuProperties.baseUrl()).isEqualTo("https://sandbox.vtu.ng/v1");
     }
 }

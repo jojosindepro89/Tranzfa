@@ -255,7 +255,8 @@ class _BillsScreenState extends State<BillsScreen> {
               resolvedPackages.isNotEmpty ? resolvedPackages.first : null;
           _loadingPackages = false;
           _packagesFetchAttempted = true;
-          _packageError = null;
+          _packageError =
+              resolvedPackages.isEmpty ? VtuService.lastPackageError : null;
         });
       } catch (_) {
         if (!mounted ||
@@ -531,6 +532,7 @@ class _BillsScreenState extends State<BillsScreen> {
           phone: account,
           networkCode: provider.code,
           amount: amount,
+          ported: _providerManuallyOverridden ? true : null,
         );
         break;
       case VtuCategory.data:
@@ -540,6 +542,7 @@ class _BillsScreenState extends State<BillsScreen> {
           planId: _selectedPackage!.planId,
           planName: _selectedPackage!.name,
           amount: amount,
+          ported: _providerManuallyOverridden ? true : null,
         );
         break;
       case VtuCategory.electricity:

@@ -29,4 +29,5 @@ public class VtuPurchaseRequest {
     private String planId;
     private String planName;
     private String idempotencyKey;
+    private Boolean ported;
 }

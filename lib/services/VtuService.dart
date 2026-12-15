@@ -29,7 +29,11 @@ class VtuProvider {
     if (lower.contains('mtn')) return 'mtn';
     if (lower.contains('airtel')) return 'airtel';
     if (lower.contains('glo')) return 'glo';
-    if (lower.contains('9mobile') || lower.contains('etisalat')) return '9mobile';
+    if (lower.contains('t2mobile') ||
+        lower.contains('9mobile') ||
+        lower.contains('etisalat')) {
+      return '9mobile';
+    }
     if (lower.contains('dstv')) return 'dstv';
     if (lower.contains('gotv')) return 'gotv';
     if (lower.contains('startimes')) return 'startimes';
@@ -69,15 +73,16 @@ class VtuProvider {
       (c) => c.name.toLowerCase() == rawCategory,
       orElse: () => fallbackCategory ?? VtuCategory.airtime,
     );
-    final name = json['name']?.toString() ?? '';
-    final explicitCode = (json['slug'] ?? json['provider_id'] ?? json['code'])
-            ?.toString()
-            .trim() ??
-        '';
-    final code = explicitCode.isNotEmpty ? explicitCode : deriveSlug(name);
+    final rawName =
+        (json['label'] ?? json['name'] ?? json['fullName'])?.toString().trim() ??
+            '';
+    final explicitCode =
+        (json['slug'] ?? json['code'] ?? json['provider_id'])?.toString().trim() ??
+            '';
+    final code = explicitCode.isNotEmpty ? explicitCode : deriveSlug(rawName);
     return VtuProvider(
-      id: (json['id'] ?? json['code'] ?? code).toString(),
-      name: name,
+      id: (json['id'] ?? json['slug'] ?? json['code'] ?? code).toString(),
+      name: rawName,
       code: code,
       iconAsset: _extractLogoUrl(json),
       category: parsedCategory,
@@ -100,7 +105,7 @@ class VtuPackage {
   });
 
   factory VtuPackage.fromJson(Map<String, dynamic> json) {
-    final rawPrice = json['price'] ?? json['amount'];
+    final rawPrice = json['amount'] ?? json['price'];
     final parsedPrice = rawPrice is num
         ? rawPrice.toDouble()
         : (double.tryParse(rawPrice?.toString() ?? '') ?? 0.0);
@@ -112,9 +117,9 @@ class VtuPackage {
             ? (duration == '1' ? '1 Day' : '$duration Days')
             : '');
     return VtuPackage(
-      planId: (json['planId'] ??
+      planId: (json['variation_code'] ??
+                  json['planId'] ??
                   json['plan_id'] ??
-                  json['variation_code'] ??
                   json['code'] ??
                   json['id'])
               ?.toString() ??
@@ -162,44 +167,41 @@ class VtuTransactionResult {
 }
 
 /// Service for VTU (Virtual Top Up) and bill payment operations via the
-/// authenticated backend API or debug-only Pairgate API v1 integration.
+/// authenticated Tranzfa backend API or debug-only VTU.ng Partner API v1 client.
 class VtuService {
-  static const String _pairgateBaseUrlEnv = String.fromEnvironment(
-    'PAIRGATE_BASE_URL',
-    defaultValue: 'https://pairgate.com/api/v1',
+  static const String _vtuBaseUrlEnv = String.fromEnvironment(
+    'VTU_BASE_URL',
+    defaultValue: 'https://sandbox.vtu.ng/v1',
   );
-  static const String _pairgateApiKeyEnv = String.fromEnvironment(
-    'PAIRGATE_API_KEY',
+  static const String _vtuSecretKeyEnv = String.fromEnvironment(
+    'VTU_SECRET_KEY',
     defaultValue: '',
   );
-  static const bool _pairgateTestModeEnv = bool.fromEnvironment(
-    'PAIRGATE_USE_TEST_MODE',
-    defaultValue: false,
+  static const String _vtuPublicKeyEnv = String.fromEnvironment(
+    'VTU_PUBLIC_KEY',
+    defaultValue: '',
   );
 
-  static const List<String> _planTypePriority = [
-    'GIFTING',
-    'CG',
-    'AWOOF',
-    'SME',
-  ];
-  static const Duration _minPairgateInterval = Duration(milliseconds: 1250);
+  static const Duration _minVtuInterval = Duration(milliseconds: 1250);
 
-  static String? _debugPairgateBaseUrl;
-  static String? _debugPairgateApiKey;
-  static bool? _debugPairgateUseTestMode;
+  static String? _debugVtuBaseUrl;
+  static String? _debugVtuSecretKey;
+  static String? _debugVtuPublicKey;
   static http.Client? httpClient;
 
-  static Future<void> _pairgateQueue = Future.value();
-  static DateTime? _lastPairgateRequestAt;
+  static Future<void> _vtuQueue = Future.value();
+  static DateTime? _lastVtuRequestAt;
+  static String? _lastPackageError;
+
+  static String? get lastPackageError => _lastPackageError;
 
   static http.Client get _client => httpClient ?? http.Client();
 
-  /// Configure Pairgate API settings at runtime in debug builds (never release).
-  static void configurePairgateForDebug({
-    String? apiKey,
+  /// Configure VTU.ng API settings at runtime in debug builds (never release).
+  static void configureVtuForDebug({
+    String? secretKey,
+    String? publicKey,
     String? baseUrl,
-    bool? useTestMode,
   }) {
     if (!kDebugMode) return;
     if (baseUrl != null &&
@@ -207,39 +209,53 @@ class VtuService {
         !SecurityService.isAllowedEndpointUri(baseUrl)) {
       throw ArgumentError('Only secure HTTPS endpoints are permitted.');
     }
-    _debugPairgateApiKey = apiKey;
-    _debugPairgateBaseUrl = baseUrl;
-    _debugPairgateUseTestMode = useTestMode;
+    _debugVtuSecretKey = secretKey;
+    _debugVtuPublicKey = publicKey;
+    _debugVtuBaseUrl = baseUrl;
   }
 
-  /// Clear debug-only Pairgate overrides and injected test HTTP client.
-  static void resetPairgateDebugConfig() {
-    _debugPairgateApiKey = null;
-    _debugPairgateBaseUrl = null;
-    _debugPairgateUseTestMode = null;
+  /// Clear debug-only VTU.ng overrides and injected test HTTP client.
+  static void resetVtuDebugConfig() {
+    _debugVtuSecretKey = null;
+    _debugVtuPublicKey = null;
+    _debugVtuBaseUrl = null;
     httpClient = null;
-    _lastPairgateRequestAt = null;
-    _pairgateQueue = Future.value();
+    _lastVtuRequestAt = null;
+    _vtuQueue = Future.value();
+    _lastPackageError = null;
   }
 
-  static String get _effectivePairgateApiKey =>
-      (_debugPairgateApiKey ?? _pairgateApiKeyEnv).trim();
+  static String get _effectiveVtuSecretKey =>
+      (_debugVtuSecretKey ?? _vtuSecretKeyEnv).trim();
 
-  static String get _effectivePairgateBaseUrl {
-    final raw = (_debugPairgateBaseUrl ?? _pairgateBaseUrlEnv).trim();
-    if (raw.isEmpty) return 'https://pairgate.com/api/v1';
-    return raw.replaceAll(RegExp(r'/+$'), '');
+  static String get _effectiveVtuPublicKey =>
+      (_debugVtuPublicKey ?? _vtuPublicKeyEnv).trim();
+
+  static String get effectivePublicKey => _effectiveVtuPublicKey;
+
+  static String get _effectiveVtuBaseUrl {
+    final secret = _effectiveVtuSecretKey;
+    final raw = (_debugVtuBaseUrl ?? _vtuBaseUrlEnv).trim().replaceAll(RegExp(r'/+$'), '');
+    if (raw.isEmpty) {
+      return secret.startsWith('vtu_sk_live_')
+          ? 'https://api.vtu.ng/v1'
+          : 'https://sandbox.vtu.ng/v1';
+    }
+    if (secret.startsWith('vtu_sk_test_') && raw.contains('api.vtu.ng')) {
+      return 'https://sandbox.vtu.ng/v1';
+    }
+    if (secret.startsWith('vtu_sk_live_') && raw.contains('sandbox.vtu.ng')) {
+      return 'https://api.vtu.ng/v1';
+    }
+    return raw;
   }
 
-  static bool get _effectivePairgateUseTestMode =>
-      _debugPairgateUseTestMode ?? _pairgateTestModeEnv;
-
-  /// Direct client calls to Pairgate are strictly restricted to debug builds
-  /// when no Tranzfa backend URL is configured and a local debug key exists.
-  static bool get isDirectPairgateMode =>
+  /// Direct client calls to VTU.ng are strictly restricted to debug builds
+  /// when no Tranzfa backend URL is configured and a local debug secret key exists.
+  static bool get isDirectVtuMode =>
       kDebugMode &&
       ApiService.baseUrl.trim().isEmpty &&
-      _effectivePairgateApiKey.isNotEmpty;
+      _effectiveVtuSecretKey.isNotEmpty;
 
   static final List<VtuProvider> _airtimeProviders = [];
   static final List<VtuProvider> _dataProviders = [];
@@ -248,7 +264,7 @@ class VtuService {
   static final Map<String, List<VtuPackage>> _dataPlansByProvider = {};
   static final Map<String, List<VtuPackage>> _dataPlansByProviderAndType = {};
   static final Map<String, List<VtuPackage>> _cablePackagesByProvider = {};
-  static Map<String, List<String>> _dataPlanTypesByProvider = {};
+  static final Map<String, List<String>> _dataPlanTypesByProvider = {};
   static final Map<String, String> _activeDataPlanTypeByProvider = {};
 
   static List<VtuProvider> _providerListFor(VtuCategory category) {
@@ -310,6 +326,7 @@ class VtuService {
     _cablePackagesByProvider.clear();
     _dataPlanTypesByProvider.clear();
     _activeDataPlanTypeByProvider.clear();
+    _lastPackageError = null;
   }
 
   /// Fetch list of Airtime Providers
@@ -321,7 +338,7 @@ class VtuService {
         _dataProviders.isNotEmpty ? _dataProviders : _airtimeProviders,
       );
 
-  /// Fetch discovered Data plan types (e.g. GIFTING, CG, AWOOF, SME) for a provider
+  /// Fetch discovered Data plan types for a provider
   static List<String> getDataPlanTypes(String providerCode) => List.unmodifiable(
         _dataPlanTypesByProvider[providerCode.toLowerCase()] ?? const [],
       );
@@ -367,50 +384,49 @@ class VtuService {
   static String get _backendUrl => ApiService.baseUrl;
   static Map<String, String> get _headers => ApiService.authorizationHeaders;
 
-  static Uri _pairgateUri(String path) {
+  static Uri _vtuUri(String path) {
     final normalizedPath = path.startsWith('/') ? path : '/$path';
-    final prefix = _effectivePairgateUseTestMode ? '/test' : '';
-    return Uri.parse('$_effectivePairgateBaseUrl$prefix$normalizedPath');
+    return Uri.parse('$_effectiveVtuBaseUrl$normalizedPath');
   }
 
-  static Map<String, String> get _pairgateHeaders => {
-        'Authorization': 'Bearer $_effectivePairgateApiKey',
+  static Map<String, String> _vtuHeaders({String? idempotencyUuid}) => {
+        'Authorization': 'Bearer $_effectiveVtuSecretKey',
         'Content-Type': 'application/json',
         'Accept': 'application/json',
         'Cache-Control': 'no-cache',
+        if (idempotencyUuid != null && idempotencyUuid.isNotEmpty)
+          'Idempotency-Key': idempotencyUuid,
       };
 
-  static Future<T> _enqueuePairgateRequest<T>(
-    Future<T> Function() action,
-  ) {
+  static Future<T> _enqueueVtuRequest<T>(Future<T> Function() action) {
     final completer = Completer<T>();
-    _pairgateQueue = _pairgateQueue.catchError((_) {}).then((_) async {
+    _vtuQueue = _vtuQueue.catchError((_) {}).then((_) async {
       try {
-        if (httpClient == null && _lastPairgateRequestAt != null) {
-          final elapsed = DateTime.now().difference(_lastPairgateRequestAt!);
-          if (elapsed < _minPairgateInterval) {
-            await Future.delayed(_minPairgateInterval - elapsed);
+        if (httpClient == null && _lastVtuRequestAt != null) {
+          final elapsed = DateTime.now().difference(_lastVtuRequestAt!);
+          if (elapsed < _minVtuInterval) {
+            await Future.delayed(_minVtuInterval - elapsed);
           }
         }
         final result = await action();
-        _lastPairgateRequestAt = DateTime.now();
+        _lastVtuRequestAt = DateTime.now();
         completer.complete(result);
       } catch (error, stackTrace) {
-        _lastPairgateRequestAt = DateTime.now();
+        _lastVtuRequestAt = DateTime.now();
         completer.completeError(error, stackTrace);
       }
     });
     return completer.future;
   }
 
-  static Future<http.Response> _pairgateGet(String path) async {
-    final uri = _pairgateUri(path);
-    const retryMs = [1500, 2500, 3500];
+  static Future<http.Response> _vtuGet(String path) async {
+    final uri = _vtuUri(path);
+    const retryMs = [1500, 2500];
     late http.Response response;
     for (var attempt = 0; attempt <= retryMs.length; attempt++) {
-      response = await _enqueuePairgateRequest(
+      response = await _enqueueVtuRequest(
         () => _client
-            .get(uri, headers: _pairgateHeaders)
+            .get(uri, headers: _vtuHeaders())
             .timeout(const Duration(seconds: 12)),
       );
       if (response.statusCode != 429 || attempt == retryMs.length) {
@@ -420,6 +436,97 @@ class VtuService {
       await Future.delayed(Duration(milliseconds: delayMs));
     }
     return response;
+  }
+
+  static String _vtuCatalogType(VtuCategory category) {
+    switch (category) {
+      case VtuCategory.airtime:
+        return 'airtime';
+      case VtuCategory.data:
+        return 'data';
+      case VtuCategory.electricity:
+        return 'electricity';
+      case VtuCategory.cableTv:
+        return 'cable_tv';
+    }
+  }
+
+  static String _normalizeNetworkSlug(String raw) {
+    final slug = raw.trim().toLowerCase();
+    if (slug == '9mobile' || slug == 'etisalat' || slug == '9mobile-ng') {
+      return 't2mobile';
+    }
+    return slug;
+  }
+
+  static List<VtuProvider> _defaultVtuProviders(VtuCategory category) {
+    switch (category) {
+      case VtuCategory.airtime:
+        return [
+          VtuProvider(id: 'mtn', name: 'MTN', code: 'mtn', iconAsset: '', category: category),
+          VtuProvider(id: 'glo', name: 'Glo', code: 'glo', iconAsset: '', category: category),
+          VtuProvider(id: 'airtel', name: 'Airtel', code: 'airtel', iconAsset: '', category: category),
+          VtuProvider(id: 't2mobile', name: 'T2mobile', code: 't2mobile', iconAsset: '', category: category),
+        ];
+      case VtuCategory.data:
+        return [
+          VtuProvider(id: 'mtn', name: 'MTN', code: 'mtn', iconAsset: '', category: category),
+          VtuProvider(id: 'glo', name: 'Glo', code: 'glo', iconAsset: '', category: category),
+          VtuProvider(id: 'airtel', name: 'Airtel', code: 'airtel', iconAsset: '', category: category),
+          VtuProvider(id: 't2mobile', name: 'T2mobile', code: 't2mobile', iconAsset: '', category: category),
+          VtuProvider(id: 'smile', name: 'Smile', code: 'smile', iconAsset: '', category: category),
+        ];
+      case VtuCategory.electricity:
+        return [
+          VtuProvider(id: 'ikedc', name: 'IKEDC', code: 'ikedc', iconAsset: '', category: category),
+          VtuProvider(id: 'ekedc', name: 'EKEDC', code: 'ekedc', iconAsset: '', category: category),
+          VtuProvider(id: 'aedc', name: 'AEDC', code: 'aedc', iconAsset: '', category: category),
+          VtuProvider(id: 'ibedc', name: 'IBEDC', code: 'ibedc', iconAsset: '', category: category),
+          VtuProvider(id: 'bedc', name: 'BEDC', code: 'bedc', iconAsset: '', category: category),
+          VtuProvider(id: 'eedc', name: 'EEDC', code: 'eedc', iconAsset: '', category: category),
+          VtuProvider(id: 'phed', name: 'PHED', code: 'phed', iconAsset: '', category: category),
+          VtuProvider(id: 'kedco', name: 'KEDCO', code: 'kedco', iconAsset: '', category: category),
+          VtuProvider(id: 'kaedco', name: 'KAEDCO', code: 'kaedco', iconAsset: '', category: category),
+          VtuProvider(id: 'jed', name: 'JED', code: 'jed', iconAsset: '', category: category),
+          VtuProvider(id: 'abedc', name: 'ABEDC', code: 'abedc', iconAsset: '', category: category),
+          VtuProvider(id: 'yedc', name: 'YEDC', code: 'yedc', iconAsset: '', category: category),
+        ];
+      case VtuCategory.cableTv:
+        return [
+          VtuProvider(id: 'dstv', name: 'DStv', code: 'dstv', iconAsset: '', category: category),
+          VtuProvider(id: 'gotv', name: 'GOtv', code: 'gotv', iconAsset: '', category: category),
+          VtuProvider(id: 'startimes', name: 'StarTimes', code: 'startimes', iconAsset: '', category: category),
+        ];
+    }
+  }
+
+  static List<VtuProvider> _parseCatalogProviders(
+    dynamic decoded,
+    String catalogType,
+    VtuCategory category,
+  ) {
+    final result = <VtuProvider>[];
+    final items = _extractList(decoded, ['data', 'providers', 'items']);
+    for (final entry in items.whereType<Map<String, dynamic>>()) {
+      final providersList = entry['providers'];
+      if (providersList is List) {
+        final entryType = entry['type']?.toString().trim().toLowerCase() ?? '';
+        if (entryType.isEmpty || entryType == catalogType) {
+          for (final rawProvider in providersList.whereType<Map<String, dynamic>>()) {
+            final parsed = VtuProvider.fromJson(rawProvider, fallbackCategory: category);
+            if (parsed.code.isNotEmpty && parsed.name.isNotEmpty) {
+              result.add(parsed);
+            }
+          }
+        }
+      } else {
+        final parsed = VtuProvider.fromJson(entry, fallbackCategory: category);
+        if (parsed.code.isNotEmpty && parsed.name.isNotEmpty) {
+          result.add(parsed);
+        }
+      }
+    }
+    return result;
   }
 
   static List<dynamic> _extractList(
@@ -447,132 +554,26 @@ class VtuService {
           final value = nested[key];
           if (value is List) return value;
         }
-        final combined = <dynamic>[];
-        for (final value in nested.values) {
-          if (value is List) combined.addAll(value);
-        }
-        if (combined.isNotEmpty) return combined;
       }
     }
     return const [];
   }
 
-  static String _pairgateProviderSegment(VtuCategory category) {
-    switch (category) {
-      case VtuCategory.airtime:
-        return 'airtime';
-      case VtuCategory.data:
-        return 'data';
-      case VtuCategory.electricity:
-        return 'electricity';
-      case VtuCategory.cableTv:
-        return 'tv';
+  static String? _extractVtuErrorMessage(dynamic decoded) {
+    if (decoded is! Map<String, dynamic>) return null;
+    final err = decoded['error'];
+    if (err is Map<String, dynamic>) {
+      final msg = err['message']?.toString().trim();
+      if (msg != null && msg.isNotEmpty) return msg;
     }
+    final top = decoded['message']?.toString().trim();
+    if (top != null && top.isNotEmpty) return top;
+    final errMsg = decoded['errorMessage']?.toString().trim();
+    if (errMsg != null && errMsg.isNotEmpty) return errMsg;
+    return null;
   }
 
-  static List<String> _sortPlanTypesByPriority(List<String> rawTypes) {
-    final normalized = <String>[];
-    for (final raw in rawTypes) {
-      final upper = raw.trim().toUpperCase();
-      if (upper.isNotEmpty && !normalized.contains(upper)) {
-        normalized.add(upper);
-      }
-    }
-    normalized.sort((a, b) {
-      final idxA = _planTypePriority.indexOf(a);
-      final idxB = _planTypePriority.indexOf(b);
-      if (idxA != -1 && idxB != -1) return idxA.compareTo(idxB);
-      if (idxA != -1) return -1;
-      if (idxB != -1) return 1;
-      return a.compareTo(b);
-    });
-    return normalized;
-  }
-
-  static Future<bool> _loadPairgateDataCategoriesAndProviders() async {
-    try {
-      final response = await _pairgateGet('/data-plans/categories');
-      if (response.statusCode != 200) return false;
-      final decoded = jsonDecode(response.body);
-      final parsedTypes = <String, List<String>>{};
-      final parsedProviders = <VtuProvider>[];
-      final seenProviderCodes = <String>{};
-      final data = decoded is Map<String, dynamic> ? decoded['data'] : decoded;
-
-      if (data is List) {
-        for (final item in data.whereType<Map<String, dynamic>>()) {
-          final rawName =
-              (item['provider_name'] ?? item['provider'] ?? item['name'])
-                      ?.toString()
-                      .trim() ??
-                  '';
-          final rawSlug =
-              (item['provider_slug'] ?? item['slug'])?.toString().trim() ?? '';
-          final key = (rawSlug.isNotEmpty
-                  ? rawSlug
-                  : VtuProvider.deriveSlug(rawName))
-              .toLowerCase();
-          final planType = item['plan_type']?.toString().trim() ?? '';
-          if (key.isNotEmpty) {
-            if (rawName.isNotEmpty && seenProviderCodes.add(key)) {
-              parsedProviders.add(
-                VtuProvider(
-                  id: item['provider_id']?.toString() ?? key,
-                  name: rawName,
-                  code: key,
-                  iconAsset: VtuProvider._extractLogoUrl(item),
-                  category: VtuCategory.data,
-                ),
-              );
-            }
-            if (planType.isNotEmpty) {
-              parsedTypes.putIfAbsent(key, () => []).add(planType);
-            }
-          }
-        }
-      } else if (data is Map<String, dynamic>) {
-        for (final entry in data.entries) {
-          final key = VtuProvider.deriveSlug(entry.key).toLowerCase();
-          if (key.isEmpty) continue;
-          if (seenProviderCodes.add(key)) {
-            parsedProviders.add(
-              VtuProvider(
-                id: key,
-                name: entry.key,
-                code: key,
-                iconAsset: '',
-                category: VtuCategory.data,
-              ),
-            );
-          }
-          if (entry.value is List) {
-            parsedTypes[key] = (entry.value as List)
-                .map((v) => v.toString().trim())
-                .where((v) => v.isNotEmpty)
-                .toList();
-          }
-        }
-      }
-
-      if (parsedTypes.isNotEmpty) {
-        _dataPlanTypesByProvider = {
-          for (final entry in parsedTypes.entries)
-            entry.key: _sortPlanTypesByPriority(entry.value),
-        };
-      }
-      if (parsedProviders.isNotEmpty) {
-        setProviders(VtuCategory.data, parsedProviders);
-        return true;
-      }
-    } catch (_) {
-      if (kDebugMode) {
-        debugPrint('VtuService._loadPairgateDataCategoriesAndProviders failed.');
-      }
-    }
-    return false;
-  }
-
-  /// Load providers for [category] from Pairgate (debug) or backend API.
+  /// Load providers for [category] from VTU.ng (debug) or backend API.
   static Future<List<VtuProvider>> fetchProviders(
     VtuCategory category, {
     bool forceRefresh = false,
@@ -582,32 +583,26 @@ class VtuService {
       return List.unmodifiable(existing);
     }
 
-    if (isDirectPairgateMode) {
-      if (category == VtuCategory.data) {
-        final loadedFromCategories =
-            await _loadPairgateDataCategoriesAndProviders();
-        if (loadedFromCategories) {
-          return List.unmodifiable(_dataProviders);
-        }
-      }
+    if (isDirectVtuMode) {
       try {
-        final segment = _pairgateProviderSegment(category);
-        final response = await _pairgateGet('/providers/$segment');
+        final catalogType = _vtuCatalogType(category);
+        final response = await _vtuGet(
+          '/bills/catalog?type=${Uri.encodeQueryComponent(catalogType)}',
+        );
         if (response.statusCode == 200) {
           final decoded = jsonDecode(response.body);
-          final rawList = _extractList(decoded, ['data', 'providers', 'items']);
-          final providers = rawList
-              .whereType<Map<String, dynamic>>()
-              .map(
-                (item) => VtuProvider.fromJson(item, fallbackCategory: category),
-              )
-              .where((item) => item.code.isNotEmpty && item.name.isNotEmpty)
-              .toList();
-          setProviders(category, providers);
-          return List.unmodifiable(providers);
+          final providers = _parseCatalogProviders(decoded, catalogType, category);
+          if (providers.isNotEmpty) {
+            setProviders(category, providers);
+            return List.unmodifiable(providers);
+          }
+        } else if (response.statusCode == 403) {
+          final fallback = _defaultVtuProviders(category);
+          setProviders(category, fallback);
+          return List.unmodifiable(fallback);
         }
       } catch (_) {
-        if (kDebugMode) debugPrint('VtuService.fetchProviders(Pairgate) failed.');
+        if (kDebugMode) debugPrint('VtuService.fetchProviders(VTU.ng) failed.');
       }
       return List.unmodifiable(_providerListFor(category));
     }
@@ -640,49 +635,14 @@ class VtuService {
     return List.unmodifiable(_providerListFor(category));
   }
 
-  static Future<List<VtuPackage>> _fetchSinglePairgateDataPlanType({
-    required String providerCode,
-    required String planType,
-  }) async {
-    final response = await _pairgateGet(
-      '/data-plans?provider_id=${Uri.encodeQueryComponent(providerCode)}&plan_type=${Uri.encodeQueryComponent(planType)}',
-    );
-    if (response.statusCode != 200) return const [];
-    final decoded = jsonDecode(response.body);
-    final rawList = _extractList(
-      decoded,
-      ['packages', 'plans', 'data'],
-      providerCode: providerCode,
-    );
-    final seenPlanIds = <String>{};
-    final packages = <VtuPackage>[];
-    for (final raw in rawList.whereType<Map<String, dynamic>>()) {
-      final pkg = VtuPackage.fromJson(raw);
-      if (pkg.planId.isEmpty || pkg.name.isEmpty) continue;
-      if (!seenPlanIds.add(pkg.planId)) continue;
-      final normalizedName =
-          pkg.name.toLowerCase().contains(planType.toLowerCase())
-              ? pkg.name
-              : '${pkg.name} ($planType)';
-      packages.add(
-        VtuPackage(
-          planId: pkg.planId,
-          name: normalizedName,
-          price: pkg.price,
-          validity: pkg.validity,
-        ),
-      );
-    }
-    return packages;
-  }
-
-  /// Load packages for [category] and [providerCode] from Pairgate or backend API.
+  /// Load packages for [category] and [providerCode] from VTU.ng (debug) or backend API.
   static Future<List<VtuPackage>> fetchPackages({
     required VtuCategory category,
     required String providerCode,
     String? planType,
     bool forceRefresh = false,
   }) async {
+    _lastPackageError = null;
     final key = providerCode.toLowerCase();
     final requestedType = planType?.trim().toUpperCase();
     final cached = category == VtuCategory.data
@@ -700,77 +660,39 @@ class VtuService {
       return cached;
     }
 
-    if (isDirectPairgateMode) {
+    if (isDirectVtuMode) {
       try {
-        if (category == VtuCategory.cableTv) {
-          final response = await _pairgateGet(
-            '/cable-plans?provider_id=${Uri.encodeQueryComponent(providerCode)}',
+        final slug = _normalizeNetworkSlug(providerCode);
+        final path = category == VtuCategory.cableTv
+            ? '/bills/cable-packages?provider=${Uri.encodeQueryComponent(slug)}'
+            : '/bills/data-plans?network=${Uri.encodeQueryComponent(slug)}';
+        final response = await _vtuGet(path);
+        final decoded = jsonDecode(response.body);
+        if (response.statusCode == 200) {
+          final rawList = _extractList(
+            decoded,
+            ['data', 'packages', 'plans'],
+            providerCode: slug,
           );
-          if (response.statusCode == 200) {
-            final decoded = jsonDecode(response.body);
-            final rawList = _extractList(
-              decoded,
-              ['packages', 'plans', 'data'],
-              providerCode: providerCode,
-            );
-            final packages = rawList
-                .whereType<Map<String, dynamic>>()
-                .map(VtuPackage.fromJson)
-                .where((item) => item.planId.isNotEmpty && item.name.isNotEmpty)
-                .toList();
-            setPackages(
-              category: category,
-              providerCode: providerCode,
-              packages: packages,
-            );
-            return List.unmodifiable(packages);
+          final seenPlanIds = <String>{};
+          final packages = <VtuPackage>[];
+          for (final raw in rawList.whereType<Map<String, dynamic>>()) {
+            final pkg = VtuPackage.fromJson(raw);
+            if (pkg.planId.isEmpty || pkg.name.isEmpty) continue;
+            if (!seenPlanIds.add(pkg.planId)) continue;
+            packages.add(pkg);
           }
-        } else if (category == VtuCategory.data) {
-          if (getDataPlanTypes(providerCode).isEmpty) {
-            await _loadPairgateDataCategoriesAndProviders();
-          }
-          final discoveredTypes = getDataPlanTypes(providerCode);
-          final availableTypes = discoveredTypes.isNotEmpty
-              ? discoveredTypes
-              : _planTypePriority;
-
-          if (requestedType != null && requestedType.isNotEmpty) {
-            final packages = await _fetchSinglePairgateDataPlanType(
-              providerCode: providerCode,
-              planType: requestedType,
-            );
-            setPackages(
-              category: category,
-              providerCode: providerCode,
-              packages: packages,
-              planType: requestedType,
-            );
-            if (packages.isNotEmpty) {
-              _activeDataPlanTypeByProvider[key] = requestedType;
-              _dataPlansByProvider[key] = List<VtuPackage>.from(packages);
-            }
-            return List.unmodifiable(packages);
-          }
-
-          for (final candidateType in availableTypes) {
-            final packages = await _fetchSinglePairgateDataPlanType(
-              providerCode: providerCode,
-              planType: candidateType,
-            );
-            setPackages(
-              category: category,
-              providerCode: providerCode,
-              packages: packages,
-              planType: candidateType,
-            );
-            if (packages.isNotEmpty) {
-              return List.unmodifiable(packages);
-            }
-          }
-          return const [];
+          setPackages(
+            category: category,
+            providerCode: providerCode,
+            packages: packages,
+          );
+          return List.unmodifiable(packages);
         }
+        _lastPackageError = _extractVtuErrorMessage(decoded) ??
+            'Unable to load packages right now';
       } catch (_) {
-        if (kDebugMode) debugPrint('VtuService.fetchPackages(Pairgate) failed.');
+        if (kDebugMode) debugPrint('VtuService.fetchPackages(VTU.ng) failed.');
       }
       return cached;
     }
@@ -788,12 +710,16 @@ class VtuService {
           .timeout(const Duration(seconds: 12));
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
+        final err = _extractVtuErrorMessage(decoded);
         final rawList = _extractList(decoded, ['packages', 'plans', 'items', 'data']);
         final packages = rawList
             .whereType<Map<String, dynamic>>()
             .map(VtuPackage.fromJson)
             .where((item) => item.planId.isNotEmpty && item.name.isNotEmpty)
             .toList();
+        if (packages.isEmpty && err != null) {
+          _lastPackageError = err;
+        }
         setPackages(
           category: category,
           providerCode: providerCode,
@@ -807,32 +733,34 @@ class VtuService {
     return cached;
   }
 
-  /// Validate Meter Number / SmartCard Number via Pairgate (debug) or backend.
+  /// Validate Meter Number / SmartCard Number via VTU.ng (debug) or backend.
   static Future<VtuValidationResult> validateCustomerAccount({
     required String serviceCode,
     required String accountNumber,
     required String type,
   }) async {
-    if (isDirectPairgateMode) {
+    if (isDirectVtuMode) {
       final normalizedType = type.trim().toLowerCase();
       final isElectricity =
           normalizedType == 'prepaid' || normalizedType == 'postpaid';
       try {
-        final response = await _enqueuePairgateRequest(
+        final response = await _enqueueVtuRequest(
           () => _client
               .post(
-                _pairgateUri(isElectricity ? '/electricity/verify' : '/cable/verify'),
-                headers: _pairgateHeaders,
+                _vtuUri(isElectricity
+                    ? '/bills/electricity/verify-meter'
+                    : '/bills/cable-tv/verify-smartcard'),
+                headers: _vtuHeaders(),
                 body: jsonEncode(
                   isElectricity
                       ? {
-                          'provider_id': serviceCode,
-                          'meter_number': accountNumber,
-                          'meter_type': normalizedType == 'postpaid' ? 2 : 1,
+                          'disco_slug': serviceCode.trim().toLowerCase(),
+                          'meter_number': accountNumber.trim(),
+                          'meter_type': normalizedType,
                         }
                       : {
-                          'provider_id': serviceCode,
-                          'smartcard': accountNumber,
+                          'provider': serviceCode.trim().toLowerCase(),
+                          'smartcard_number': accountNumber.trim(),
                         },
                 ),
               )
@@ -841,24 +769,24 @@ class VtuService {
 
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic>) {
-          final statusOk = response.statusCode == 200 &&
-              (decoded['code'] == 200 ||
-                  decoded['status']?.toString().toLowerCase() == 'success');
-          final dataObj = decoded['data'] is Map<String, dynamic>
-              ? decoded['data'] as Map<String, dynamic>
-              : decoded;
-          final customerName = (dataObj['customer_name'] ??
-                      dataObj['customerName'] ??
-                      dataObj['name'])
-                  ?.toString()
-                  .trim() ??
+          final verification =
+              decoded['verification'] is Map<String, dynamic>
+                  ? decoded['verification'] as Map<String, dynamic>
+                  : (decoded['data'] is Map<String, dynamic>
+                      ? decoded['data'] as Map<String, dynamic>
+                      : decoded);
+          final customerName = (verification['customer_name'] ??
+                  verification['customerName'] ??
+                  verification['name'])
+              ?.toString()
+              .trim() ??
               '';
-          if (statusOk && customerName.isNotEmpty) {
+          if (response.statusCode == 200 && customerName.isNotEmpty) {
             return VtuValidationResult(
               isValid: true,
               customerName: customerName,
               accountNumber: accountNumber,
-              meterType: type,
+              meterType: verification['meter_type']?.toString() ?? type,
             );
           }
           return VtuValidationResult(
@@ -866,12 +794,14 @@ class VtuService {
             customerName: '',
             accountNumber: accountNumber,
             meterType: type,
-            errorMessage: decoded['message']?.toString() ??
+            errorMessage: _extractVtuErrorMessage(decoded) ??
                 'Unable to verify customer details.',
           );
         }
       } catch (_) {
-        if (kDebugMode) debugPrint('VtuService.validateCustomerAccount(Pairgate) failed.');
+        if (kDebugMode) {
+          debugPrint('VtuService.validateCustomerAccount(VTU.ng) failed.');
+        }
       }
       return VtuValidationResult(
         isValid: false,
@@ -931,12 +861,14 @@ class VtuService {
     required String phone,
     required String networkCode,
     required double amount,
+    bool? ported,
   }) async {
     return _executePurchase(
       category: 'airtime',
       serviceCode: networkCode,
       phone: phone,
       amount: amount,
+      ported: ported,
     );
   }
 
@@ -947,6 +879,7 @@ class VtuService {
     required String planId,
     required String planName,
     required double amount,
+    bool? ported,
   }) async {
     return _executePurchase(
       category: 'data',
@@ -955,6 +888,7 @@ class VtuService {
       amount: amount,
       planId: planId,
       planName: planName,
+      ported: ported,
     );
   }
 
@@ -996,7 +930,7 @@ class VtuService {
     );
   }
 
-  /// Core purchase method. Uses Pairgate directly in debug local mode when
+  /// Core purchase method. Uses VTU.ng directly in debug local mode when
   /// configured, otherwise routes through the authenticated Tranzfa backend.
   static Future<VtuTransactionResult> _executePurchase({
     required String category,
@@ -1007,70 +941,83 @@ class VtuService {
     String? meterType,
     String? planId,
     String? planName,
+    bool? ported,
   }) async {
-    final requestId = SecurityService.generateIdempotencyKey('PG${category.toUpperCase()}');
+    final idempotencyUuid = SecurityService.generateUuidV4();
     if (amount <= 0 || !amount.isFinite || serviceCode.trim().isEmpty) {
       return VtuTransactionResult(
         success: false,
-        transactionId: requestId,
-        reference: requestId,
+        transactionId: idempotencyUuid,
+        reference: idempotencyUuid,
         message: 'Enter a valid provider and amount.',
       );
     }
 
-    if (isDirectPairgateMode) {
+    if (isDirectVtuMode) {
+      final normalizedSlug = _normalizeNetworkSlug(serviceCode);
+      final detected = phone != null ? detectNigerianNetworkSlug(phone) : null;
+      final isPorted = ported ??
+          (detected != null &&
+              _normalizeNetworkSlug(detected) != normalizedSlug);
       late final String path;
       late final Map<String, dynamic> payload;
       switch (category) {
         case 'airtime':
-          path = '/airtime/purchase';
+          path = '/bills/airtime';
           payload = {
-            'provider_id': serviceCode,
+            'phone': (phone ?? '').trim(),
+            'network': normalizedSlug,
             'amount': amount,
-            'recipient': phone ?? '',
-            'reference': requestId,
+            'ported': isPorted,
           };
           break;
         case 'data':
-          path = '/data/purchase';
+          path = '/bills/data';
           payload = {
-            'provider_id': serviceCode,
-            'plan_id': planId ?? '',
-            'recipient': phone ?? '',
-            'reference': requestId,
+            'phone': (phone ?? '').trim(),
+            'network': normalizedSlug,
+            'variation_code': (planId ?? '').trim(),
+            'ported': isPorted,
           };
           break;
         case 'electricity':
-          path = '/electricity/purchase';
+          path = '/bills/electricity';
           payload = {
-            'provider_id': serviceCode,
-            'meter_number': accountNumber ?? '',
+            'disco_slug': serviceCode.trim().toLowerCase(),
+            'meter_number': (accountNumber ?? '').trim(),
             'meter_type':
-                (meterType ?? 'prepaid').toLowerCase() == 'postpaid' ? 2 : 1,
+                (meterType ?? 'prepaid').toLowerCase() == 'postpaid'
+                    ? 'postpaid'
+                    : 'prepaid',
             'amount': amount,
-            'phone': phone ?? '',
-            'reference': requestId,
           };
           break;
         case 'cableTv':
         default:
-          path = '/cable/purchase';
+          path = '/bills/cable-tv';
+          final trimmedPlan = (planId ?? '').trim();
           payload = {
-            'provider_id': serviceCode,
-            'plan_id': planId ?? '',
-            'smartcard': accountNumber ?? '',
-            'phone': phone ?? '',
-            'reference': requestId,
+            'provider': serviceCode.trim().toLowerCase(),
+            'smartcard_number': (accountNumber ?? '').trim(),
+            if (trimmedPlan.isNotEmpty) ...{
+              'subscription_type': 'change',
+              'variation_code': trimmedPlan,
+              'amount': amount,
+              'quantity': 1,
+            } else ...{
+              'subscription_type': 'renew',
+              'quantity': 1,
+            },
           };
           break;
       }
 
       try {
-        final response = await _enqueuePairgateRequest(
+        final response = await _enqueueVtuRequest(
           () => _client
               .post(
-                _pairgateUri(path),
-                headers: _pairgateHeaders,
+                _vtuUri(path),
+                headers: _vtuHeaders(idempotencyUuid: idempotencyUuid),
                 body: jsonEncode(payload),
               )
               .timeout(const Duration(seconds: 25)),
@@ -1078,19 +1025,40 @@ class VtuService {
 
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic>) {
-          final statusOk = (response.statusCode == 200 ||
-                  response.statusCode == 202) &&
-              (decoded['code'] == 200 ||
-                  decoded['status']?.toString().toLowerCase() == 'success');
-          final dataObj = decoded['data'] is Map<String, dynamic>
-              ? decoded['data'] as Map<String, dynamic>
-              : decoded;
-          final ref =
-              (dataObj['reference'] ?? dataObj['reference_code'] ?? requestId)
-                  .toString();
-          final token = (dataObj['pin'] ?? dataObj['token'])?.toString();
-          final msg = (decoded['message'] ??
-                  dataObj['message'] ??
+          final txObj = decoded['transaction'] is Map<String, dynamic>
+              ? decoded['transaction'] as Map<String, dynamic>
+              : (decoded['data'] is Map<String, dynamic>
+                  ? decoded['data'] as Map<String, dynamic>
+                  : decoded);
+          final statusObj = txObj['status'];
+          final statusValue = (statusObj is Map<String, dynamic>
+                  ? statusObj['value']
+                  : (statusObj ?? decoded['status']))
+              ?.toString()
+              .trim()
+              .toLowerCase();
+
+          final httpOk = response.statusCode >= 200 && response.statusCode < 300;
+          final isFailed = statusValue == 'failed' ||
+              statusValue == 'refunded' ||
+              statusValue == 'cancelled' ||
+              statusValue == 'error';
+          final statusOk = httpOk && !isFailed;
+
+          final ref = (txObj['reference'] ??
+                  txObj['id'] ??
+                  txObj['reference_code'] ??
+                  idempotencyUuid)
+              .toString();
+          final metadata = txObj['metadata'] is Map<String, dynamic>
+              ? txObj['metadata'] as Map<String, dynamic>
+              : txObj;
+          final token = (metadata['electricity_token'] ??
+                  metadata['token'] ??
+                  metadata['pin'])
+              ?.toString();
+          final msg = (_extractVtuErrorMessage(decoded) ??
+                  txObj['failure_reason']?.toString() ??
                   (statusOk
                       ? 'Transaction successful.'
                       : 'Transaction failed. Please retry.'))
@@ -1104,19 +1072,19 @@ class VtuService {
           );
         }
       } catch (_) {
-        if (kDebugMode) debugPrint('VtuService._executePurchase(Pairgate) failed.');
+        if (kDebugMode) debugPrint('VtuService._executePurchase(VTU.ng) failed.');
         return VtuTransactionResult(
           success: false,
-          transactionId: requestId,
-          reference: requestId,
+          transactionId: idempotencyUuid,
+          reference: idempotencyUuid,
           message: 'Network error. Please check your connection and retry.',
         );
       }
 
       return VtuTransactionResult(
         success: false,
-        transactionId: requestId,
-        reference: requestId,
+        transactionId: idempotencyUuid,
+        reference: idempotencyUuid,
         message: 'Transaction failed. Please retry.',
       );
     }
@@ -1125,8 +1093,8 @@ class VtuService {
         !SecurityService.isAllowedEndpointUri(_backendUrl)) {
       return VtuTransactionResult(
         success: false,
-        transactionId: requestId,
-        reference: requestId,
+        transactionId: idempotencyUuid,
+        reference: idempotencyUuid,
         message: 'Bill payment service is not configured cleanly. Please try again later.',
       );
     }
@@ -1143,7 +1111,8 @@ class VtuService {
           'amount': amount,
           'planId': planId,
           'planName': planName,
-          'idempotencyKey': requestId,
+          'idempotencyKey': idempotencyUuid,
+          if (ported != null) 'ported': ported,
         }),
       ).timeout(const Duration(seconds: 20));
 
@@ -1152,8 +1121,8 @@ class VtuService {
       if ((response.statusCode == 200 || response.statusCode == 202) && data['success'] == true) {
         return VtuTransactionResult(
           success: true,
-          transactionId: data['transaction']?['id']?.toString() ?? data['transactionId']?.toString() ?? requestId,
-          reference: data['reference']?.toString() ?? requestId,
+          transactionId: data['transaction']?['id']?.toString() ?? data['transactionId']?.toString() ?? idempotencyUuid,
+          reference: data['reference']?.toString() ?? idempotencyUuid,
           message: data['message'] ?? 'Transaction successful.',
           token: data['token'],
         );
@@ -1161,16 +1130,16 @@ class VtuService {
 
       return VtuTransactionResult(
         success: false,
-        transactionId: requestId,
-        reference: requestId,
+        transactionId: idempotencyUuid,
+        reference: idempotencyUuid,
         message: data['message'] ?? 'Transaction failed. Please retry.',
       );
     } catch (_) {
       if (kDebugMode) debugPrint('VtuService._executePurchase failed.');
       return VtuTransactionResult(
         success: false,
-        transactionId: requestId,
-        reference: requestId,
+        transactionId: idempotencyUuid,
+        reference: idempotencyUuid,
         message: 'Network error. Please check your connection and retry.',
       );
     }
@@ -1276,6 +1245,7 @@ class VtuService {
       case 'glo':
         return 'Glo';
       case '9mobile':
+      case 't2mobile':
         return '9mobile';
       case 'smile':
         return 'Smile';
@@ -1294,6 +1264,7 @@ class VtuService {
     for (final provider in providers) {
       final code = provider.code.trim().toLowerCase();
       if (code == slug ||
+          (slug == '9mobile' && code == 't2mobile') ||
           VtuProvider.deriveSlug('${provider.code} ${provider.name}') == slug) {
         return provider;
       }

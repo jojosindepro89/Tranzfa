@@ -111,6 +111,7 @@ class VtuBrandLogo extends StatelessWidget {
     if (compact.contains('glo')) return VtuBrandIdentity.glo;
     if (compact.contains('9mobile') ||
         compact.contains('ninemobile') ||
+        compact.contains('t2mobile') ||
         compact.contains('etisalat')) {
       return VtuBrandIdentity.nineMobile;
     }
