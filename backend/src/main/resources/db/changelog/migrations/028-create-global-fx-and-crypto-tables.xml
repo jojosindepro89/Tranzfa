@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="028-create-global-fx-and-crypto-tables" author="tranzfa">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="fx_quotes"/>
+            </not>
+        </preConditions>
+
+        <comment>Create fx_quotes, crypto_deposit_addresses, and global_transfers tables plus EUR/GBP/USDT FX pairs</comment>
+
+        <createTable tableName="fx_quotes">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="quote_id" type="VARCHAR(64)">
+                <constraints nullable="false" unique="true"/>
+            </column>
+            <column name="customer_id" type="BIGINT">
+                <constraints nullable="false" foreignKeyName="fk_fx_quotes_customer" references="customers(id)"/>
+            </column>
+            <column name="source_currency" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="destination_currency" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="source_amount" type="NUMERIC(19, 6)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="destination_amount" type="NUMERIC(19, 6)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="exchange_rate" type="NUMERIC(19, 8)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="fee" type="NUMERIC(19, 4)" defaultValueNumeric="0.0000">
+                <constraints nullable="false"/>
+            </column>
+            <column name="spread" type="VARCHAR(32)" defaultValue="0.25%">
+                <constraints nullable="false"/>
+            </column>
+            <column name="status" type="VARCHAR(32)" defaultValue="ACTIVE">
+                <constraints nullable="false"/>
+            </column>
+            <column name="expires_at" type="TIMESTAMP WITH TIME ZONE">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_on" type="TIMESTAMP WITH TIME ZONE" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="last_modified_on" type="TIMESTAMP WITH TIME ZONE" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <createTable tableName="crypto_deposit_addresses">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="customer_id" type="BIGINT">
+                <constraints nullable="false" foreignKeyName="fk_crypto_addr_customer" references="customers(id)"/>
+            </column>
+            <column name="asset" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="network" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="address" type="VARCHAR(160)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="memo_tag" type="VARCHAR(64)"/>
+            <column name="provider_name" type="VARCHAR(32)" defaultValue="CUSTODY_SANDBOX">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_on" type="TIMESTAMP WITH TIME ZONE" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="last_modified_on" type="TIMESTAMP WITH TIME ZONE" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <addUniqueConstraint tableName="crypto_deposit_addresses"
+                             columnNames="customer_id, asset, network"
+                             constraintName="uq_crypto_addr_customer_asset_net"/>
+
+        <createTable tableName="global_transfers">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="transaction_id" type="BIGINT">
+                <constraints nullable="false" unique="true" foreignKeyName="fk_global_transfers_tx" references="transactions(id)"/>
+            </column>
+            <column name="customer_id" type="BIGINT">
+                <constraints nullable="false" foreignKeyName="fk_global_transfers_customer" references="customers(id)"/>
+            </column>
+            <column name="reference" type="VARCHAR(64)">
+                <constraints nullable="false" unique="true"/>
+            </column>
+            <column name="recipient_type" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="recipient_name" type="VARCHAR(160)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="destination_account" type="VARCHAR(160)"/>
+            <column name="currency" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="network" type="VARCHAR(32)"/>
+            <column name="amount_minor" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="fee_minor" type="BIGINT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="memo" type="VARCHAR(255)"/>
+            <column name="status" type="VARCHAR(32)" defaultValue="COMPLETED">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_on" type="TIMESTAMP WITH TIME ZONE" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="last_modified_on" type="TIMESTAMP WITH TIME ZONE" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <createIndex tableName="fx_quotes" indexName="idx_fx_quotes_customer_id">
+            <column name="customer_id"/>
+        </createIndex>
+        <createIndex tableName="global_transfers" indexName="idx_global_transfers_customer_id">
+            <column name="customer_id"/>
+        </createIndex>
+    </changeSet>
+
+    <changeSet id="028b-seed-additional-fx-pairs" author="tranzfa">
+        <preConditions onFail="MARK_RAN">
+            <tableExists tableName="fx_rates"/>
+        </preConditions>
+        <insert tableName="fx_rates">
+            <column name="pair" value="EUR_USD"/>
+            <column name="rate" valueNumeric="1.08000000"/>
+            <column name="spread_percent" valueNumeric="0.3000"/>
+            <column name="is_active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="fx_rates">
+            <column name="pair" value="USD_EUR"/>
+            <column name="rate" valueNumeric="0.92592593"/>
+            <column name="spread_percent" valueNumeric="0.3000"/>
+            <column name="is_active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="fx_rates">
+            <column name="pair" value="GBP_USD"/>
+            <column name="rate" valueNumeric="1.27000000"/>
+            <column name="spread_percent" valueNumeric="0.3000"/>
+            <column name="is_active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="fx_rates">
+            <column name="pair" value="USD_GBP"/>
+            <column name="rate" valueNumeric="0.78740157"/>
+            <column name="spread_percent" valueNumeric="0.3000"/>
+            <column name="is_active" valueBoolean="true"/>
+        </insert>
+        <insert tableName="fx_rates">
+            <column name="pair" value="USDT_USD"/>
+            <column name="rate" valueNumeric="1.00000000"/>
+            <column name="spread_percent" valueNumeric="0.1000"/>
+            <column name="is_active" valueBoolean="true"/>
+        </insert>
+    </changeSet>
+
+</databaseChangeLog>

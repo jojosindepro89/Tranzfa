@@ -1399,5 +1399,283 @@ class ApiService {
       return _exceptionErrorResult(e, actionPrefix);
     }
   }
+
+  // ------------------------------------------------------------------
+  // 10. GOV, TAX & COLLECTIONS API (/api/v1/collections)
+  // ------------------------------------------------------------------
+  static Future<Map<String, dynamic>> validateCollectionReference({
+    required String groupCode,
+    required String billerCode,
+    required String reference,
+  }) async {
+    if (!hasLiveSession) {
+      return {'valid': true, 'customerName': 'Demo Payer ($reference)'};
+    }
+    try {
+      final response = await http.post(
+        Uri.parse('$authBaseUrl/api/v1/collections/validate'),
+        headers: _getHeaders(),
+        body: jsonEncode({
+          'groupCode': groupCode,
+          'billerCode': billerCode,
+          'reference': reference.trim(),
+        }),
+      ).timeout(const Duration(seconds: 12));
+      if (response.statusCode == 200) {
+        final decoded = _tryDecodeObject(response.body);
+        if (decoded != null) return _responseData(decoded);
+      }
+      return _httpErrorResult(response, 'Reference verification failed.');
+    } catch (e) {
+      return _exceptionErrorResult(e, 'Reference verification failed.');
+    }
+  }
+
+  static Future<Map<String, dynamic>> payCollection({
+    required String groupCode,
+    required String billerCode,
+    required String billerName,
+    required String reference,
+    required double amount,
+    String? customerName,
+    String? idempotencyKey,
+  }) async {
+    if (!hasLiveSession) {
+      return {'success': false, 'message': 'Authenticated session required for collections.'};
+    }
+    final idem = idempotencyKey ?? SecurityService.generateIdempotencyKey('COL');
+    try {
+      final response = await http.post(
+        Uri.parse('$authBaseUrl/api/v1/collections/pay'),
+        headers: _getHeaders(),
+        body: jsonEncode({
+          'groupCode': groupCode,
+          'billerCode': billerCode,
+          'billerName': billerName,
+          'reference': reference.trim(),
+          'customerName': customerName,
+          'amount': amount,
+          'idempotencyKey': idem,
+        }),
+      ).timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final decoded = _tryDecodeObject(response.body);
+        if (decoded != null) {
+          return _responseData(decoded);
+        }
+      }
+      return _httpErrorResult(response, 'Collection payment failed.');
+    } catch (e) {
+      return _exceptionErrorResult(e, 'Collection payment failed.');
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchCollectionHistory() async {
+    if (!hasLiveSession) return const [];
+    try {
+      final response = await http.get(
+        Uri.parse('$authBaseUrl/api/v1/collections/history'),
+        headers: _getHeaders(),
+      ).timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final decoded = _decodeObject(response.body);
+        final data = decoded['data'];
+        if (data is List) return data.whereType<Map<String, dynamic>>().toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  // ------------------------------------------------------------------
+  // 11. DISPUTES, SUPPORT DESK & PUSH STATUS API
+  // ------------------------------------------------------------------
+  static Future<Map<String, dynamic>> createDisputeTicket({
+    required String reference,
+    required String category,
+    required String description,
+    required double amount,
+    String currency = 'NGN',
+  }) async {
+    if (!hasLiveSession) {
+      return {'success': false, 'message': 'Sign in to log a server dispute ticket.'};
+    }
+    try {
+      final response = await http.post(
+        Uri.parse('$authBaseUrl/api/v1/disputes'),
+        headers: _getHeaders(),
+        body: jsonEncode({
+          'reference': reference.trim(),
+          'category': category.trim(),
+          'description': description.trim(),
+          'amount': amount,
+          'currency': currency,
+        }),
+      ).timeout(const Duration(seconds: 12));
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final decoded = _tryDecodeObject(response.body);
+        if (decoded != null) {
+          return {'success': true, 'ticket': _responseData(decoded)};
+        }
+      }
+      return _httpErrorResult(response, 'Could not submit dispute.');
+    } catch (e) {
+      return _exceptionErrorResult(e, 'Could not submit dispute.');
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> listDisputeTickets() async {
+    if (!hasLiveSession) return const [];
+    try {
+      final response = await http.get(
+        Uri.parse('$authBaseUrl/api/v1/disputes'),
+        headers: _getHeaders(),
+      ).timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final decoded = _decodeObject(response.body);
+        final data = decoded['data'];
+        if (data is List) return data.whereType<Map<String, dynamic>>().toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  static Future<Map<String, dynamic>> submitSupportTicket({
+    required String category,
+    required String subject,
+    required String messageBody,
+    String recipientEmail = 'support@tranzfa.ng',
+  }) async {
+    if (!hasLiveSession) {
+      return {'success': false, 'message': 'Sign in to send support ticket.'};
+    }
+    try {
+      final response = await http.post(
+        Uri.parse('$authBaseUrl/api/v1/support/tickets'),
+        headers: _getHeaders(),
+        body: jsonEncode({
+          'category': category,
+          'subject': subject.trim(),
+          'messageBody': messageBody.trim(),
+          'recipientEmail': recipientEmail,
+        }),
+      ).timeout(const Duration(seconds: 12));
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final decoded = _tryDecodeObject(response.body);
+        if (decoded != null) {
+          return {'success': true, 'ticket': _responseData(decoded)};
+        }
+      }
+      return _httpErrorResult(response, 'Could not send support ticket.');
+    } catch (e) {
+      return _exceptionErrorResult(e, 'Could not send support ticket.');
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> listSupportTickets() async {
+    if (!hasLiveSession) return const [];
+    try {
+      final response = await http.get(
+        Uri.parse('$authBaseUrl/api/v1/support/tickets'),
+        headers: _getHeaders(),
+      ).timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final decoded = _decodeObject(response.body);
+        final data = decoded['data'];
+        if (data is List) return data.whereType<Map<String, dynamic>>().toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  static Future<Map<String, dynamic>> startSupportCall({
+    String queueName = 'GENERAL_SUPPORT',
+    String channel = 'IN_APP_VOICE',
+  }) async {
+    if (!hasLiveSession) return {};
+    try {
+      final response = await http.post(
+        Uri.parse('$authBaseUrl/api/v1/support/calls/start'),
+        headers: _getHeaders(),
+        body: jsonEncode({'queueName': queueName, 'channel': channel}),
+      ).timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200) {
+        final decoded = _tryDecodeObject(response.body);
+        if (decoded != null) return _responseData(decoded);
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  static Future<void> endSupportCall({
+    required String callReference,
+    required int durationSeconds,
+    String? notes,
+  }) async {
+    if (!hasLiveSession || callReference.trim().isEmpty) return;
+    try {
+      await http.patch(
+        Uri.parse('$authBaseUrl/api/v1/support/calls/${Uri.encodeComponent(callReference)}/end'),
+        headers: _getHeaders(),
+        body: jsonEncode({
+          'durationSeconds': durationSeconds,
+          if (notes != null) 'notes': notes,
+        }),
+      ).timeout(const Duration(seconds: 6));
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>> requestSupportCallback({
+    String? callbackPhone,
+    String? reason,
+  }) async {
+    if (!hasLiveSession) {
+      return {'success': false, 'message': 'Sign in to schedule an agent callback.'};
+    }
+    try {
+      final response = await http.post(
+        Uri.parse('$authBaseUrl/api/v1/support/calls/callback'),
+        headers: _getHeaders(),
+        body: jsonEncode({
+          if (callbackPhone != null) 'callbackPhone': callbackPhone,
+          if (reason != null) 'reason': reason,
+        }),
+      ).timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final decoded = _tryDecodeObject(response.body);
+        if (decoded != null) return {'success': true, 'data': _responseData(decoded)};
+      }
+      return _httpErrorResult(response, 'Callback request failed.');
+    } catch (e) {
+      return _exceptionErrorResult(e, 'Callback request failed.');
+    }
+  }
+
+  static Future<Map<String, dynamic>> getPushDeliveryStatus() async {
+    if (!hasLiveSession) return {};
+    try {
+      final res = await http.get(
+        Uri.parse('$authBaseUrl/api/v1/notifications/devices/status'),
+        headers: _getHeaders(),
+      ).timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        return _decodeObject(res.body);
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  static Future<Map<String, dynamic>> sendTestPushNotification() async {
+    if (!hasLiveSession) return {};
+    try {
+      final res = await http.post(
+        Uri.parse('$authBaseUrl/api/v1/notifications/devices/test'),
+        headers: _getHeaders(),
+      ).timeout(const Duration(seconds: 8));
+      if (res.statusCode == 200) {
+        return _decodeObject(res.body);
+      }
+    } catch (_) {}
+    return {};
+  }
 }
 

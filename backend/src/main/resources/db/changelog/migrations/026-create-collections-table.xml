@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="026-create-collections-table" author="tranzfa">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="collection_payments"/>
+            </not>
+        </preConditions>
+
+        <comment>Create collection_payments table for Gov, Tax, Remita RRR, Education, Travel, and Lifestyle collections</comment>
+
+        <createTable tableName="collection_payments">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="transaction_id" type="BIGINT">
+                <constraints nullable="false" unique="true" foreignKeyName="fk_collection_payments_tx" references="transactions(id)"/>
+            </column>
+            <column name="customer_id" type="BIGINT">
+                <constraints nullable="false" foreignKeyName="fk_collection_payments_customer" references="customers(id)"/>
+            </column>
+            <column name="group_code" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="biller_code" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="biller_name" type="VARCHAR(160)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="payer_reference" type="VARCHAR(128)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="customer_name" type="VARCHAR(255)"/>
+            <column name="amount" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="fee" type="BIGINT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="currency" type="VARCHAR(8)" defaultValue="NGN">
+                <constraints nullable="false"/>
+            </column>
+            <column name="receipt_token" type="VARCHAR(128)"/>
+            <column name="provider_name" type="VARCHAR(32)" defaultValue="SANDBOX">
+                <constraints nullable="false"/>
+            </column>
+            <column name="external_reference" type="VARCHAR(128)"/>
+            <column name="status" type="VARCHAR(32)" defaultValue="COMPLETED">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_on" type="TIMESTAMP WITH TIME ZONE" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="last_modified_on" type="TIMESTAMP WITH TIME ZONE" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <createIndex tableName="collection_payments" indexName="idx_collection_payments_customer_id">
+            <column name="customer_id"/>
+        </createIndex>
+        <createIndex tableName="collection_payments" indexName="idx_collection_payments_payer_ref">
+            <column name="payer_reference"/>
+        </createIndex>
+    </changeSet>
+
+</databaseChangeLog>

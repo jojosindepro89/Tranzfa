@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:provider/provider.dart';
 import '../models/BankingModels.dart';
+import '../services/ApiService.dart';
 import '../services/BankingService.dart';
 import '../widgets/TranzfaUi.dart';
 import 'TransactionReceiptScreen.dart';
@@ -19,17 +20,33 @@ class _LifestyleCollectionsScreenState
   int _selectedGroup = 0;
 
   static const _groups = [
-    ('Gov & Taxes', 'Remita RRR, LIRS, Customs & FIRS', Iconsax.building),
-    ('Education', 'JAMB, WAEC PIN, University Tuition', Iconsax.book),
-    ('Travel & Flights', 'Local Airlines, Hotels & Visas', Iconsax.airplane),
-    ('Entertainment', 'Cinema Tickets, eVouchers & Gaming', Iconsax.ticket),
+    ('GOV_TAX', 'Gov & Taxes', 'Remita RRR, LIRS, Customs & FIRS', Iconsax.building),
+    ('EDUCATION', 'Education', 'JAMB, WAEC PIN, University Tuition', Iconsax.book),
+    ('TRAVEL', 'Travel & Flights', 'Local Airlines, Hotels & Visas', Iconsax.airplane),
+    ('ENTERTAINMENT', 'Entertainment', 'Cinema Tickets, eVouchers & Gaming', Iconsax.ticket),
   ];
 
   static const _billers = {
-    0: ['Remita (RRR Invoice)', 'Lagos State LIRS Tax', 'FIRS TaxPro-Max'],
-    1: ['UNILAG Tuition Portal', 'WAEC Result Checker PIN', 'JAMB e-PIN'],
-    2: ['Air Peace Booking', 'Ibom Air Booking', 'Lagos Airport Toll'],
-    3: ['Filmhouse Cinema eVoucher', 'Eventbrite / Nairabox', 'Sports Wallet Top-up'],
+    0: [
+      ('REMITA_RRR', 'Remita (RRR Invoice)'),
+      ('LIRS_TAX', 'Lagos State LIRS Tax'),
+      ('FIRS_TAXPRO', 'FIRS TaxPro-Max'),
+    ],
+    1: [
+      ('UNILAG_TUITION', 'UNILAG Tuition Portal'),
+      ('WAEC_PIN', 'WAEC Result Checker PIN'),
+      ('JAMB_EPIN', 'JAMB e-PIN'),
+    ],
+    2: [
+      ('AIR_PEACE', 'Air Peace Booking'),
+      ('IBOM_AIR', 'Ibom Air Booking'),
+      ('LAGOS_TOLL', 'Lagos Airport Toll'),
+    ],
+    3: [
+      ('FILMHOUSE', 'Filmhouse Cinema eVoucher'),
+      ('NAIRABOX', 'Eventbrite / Nairabox'),
+      ('SPORTS_WALLET', 'Sports Wallet Top-up'),
+    ],
   };
 
   final TextEditingController _refController = TextEditingController();
@@ -37,6 +54,8 @@ class _LifestyleCollectionsScreenState
       TextEditingController(text: '5000');
   int _selectedBillerIndex = 0;
   bool _submitting = false;
+  bool _verifyingRef = false;
+  String? _verifiedPayerName;
 
   @override
   void dispose() {
@@ -45,9 +64,51 @@ class _LifestyleCollectionsScreenState
     super.dispose();
   }
 
+  Future<void> _verifyReference() async {
+    final billerList = _billers[_selectedGroup]!;
+    final biller = billerList[_selectedBillerIndex.clamp(0, billerList.length - 1)];
+    final refInput = _refController.text.trim();
+    if (refInput.length < 4) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter a valid RRR or reference (min 4 characters).'),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _verifyingRef = true;
+      _verifiedPayerName = null;
+    });
+    final res = await ApiService.validateCollectionReference(
+      groupCode: _groups[_selectedGroup].$1,
+      billerCode: biller.$1,
+      reference: refInput,
+    );
+    if (!mounted) return;
+    setState(() {
+      _verifyingRef = false;
+      if (res['valid'] == true) {
+        _verifiedPayerName = res['customerName']?.toString() ?? 'Verified Payer';
+        final serverAmt = (res['amount'] as num?)?.toDouble();
+        if (serverAmt != null && serverAmt > 0) {
+          _amountController.text = serverAmt.toStringAsFixed(0);
+        }
+      }
+    });
+    if (res['valid'] != true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['message']?.toString() ?? 'Could not validate reference.'),
+        ),
+      );
+    }
+  }
+
   Future<void> _payCollection() async {
     final billerList = _billers[_selectedGroup]!;
     final biller = billerList[_selectedBillerIndex.clamp(0, billerList.length - 1)];
+    final group = _groups[_selectedGroup];
     final refInput = _refController.text.trim();
     final amount =
         double.tryParse(_amountController.text.replaceAll(',', '').trim()) ?? 0;
@@ -63,21 +124,59 @@ class _LifestyleCollectionsScreenState
 
     setState(() => _submitting = true);
     final bankService = Provider.of<BankingService>(context, listen: false);
-    final res = await bankService.executeTranzfaTransfer(
-      rail: RailType.interbankNip,
-      accountNumber: '0099887766',
-      bankCode: 'COL',
-      bankName: _groups[_selectedGroup].$1,
-      recipientName: '$biller ($refInput)',
-      amount: amount,
-      narration: 'Collection $refInput',
-    );
-    if (!mounted) return;
+    String txRef = '';
+    String? failMessage;
+    String feeText = '₦100.00';
+
+    if (ApiService.hasLiveSession) {
+      final apiRes = await ApiService.payCollection(
+        groupCode: group.$1,
+        billerCode: biller.$1,
+        billerName: biller.$2,
+        reference: refInput,
+        amount: amount,
+        customerName: _verifiedPayerName,
+      );
+      if (!mounted) return;
+      if (apiRes['success'] == true) {
+        txRef = apiRes['reference']?.toString() ?? 'COL-TX';
+        final token = apiRes['receiptToken']?.toString();
+        final serverFee = (apiRes['fee'] as num?)?.toDouble() ?? 100.0;
+        feeText = '₦${serverFee.toStringAsFixed(2)}';
+        bankService.recordCollectionPayment(
+          reference: txRef,
+          billerName: token != null ? '${biller.$2} • $token' : biller.$2,
+          groupName: group.$2,
+          payerReference: refInput,
+          amount: amount,
+          fee: serverFee,
+        );
+      } else {
+        failMessage = apiRes['message']?.toString() ?? 'Collection payment failed.';
+      }
+    } else {
+      final res = await bankService.executeTranzfaTransfer(
+        rail: RailType.interbankNip,
+        accountNumber: '0099887766',
+        bankCode: 'COL',
+        bankName: group.$2,
+        recipientName: '${biller.$2} ($refInput)',
+        amount: amount,
+        narration: 'Collection $refInput',
+      );
+      if (!mounted) return;
+      if (res.success) {
+        txRef = res.reference;
+      } else {
+        failMessage = res.message;
+      }
+    }
+
     setState(() => _submitting = false);
 
-    if (!res.success) {
+    if (failMessage != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res.message)),
+        SnackBar(content: Text(failMessage)),
       );
       return;
     }
@@ -85,12 +184,12 @@ class _LifestyleCollectionsScreenState
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
         builder: (_) => TransactionReceiptScreen(
-          recipientName: biller,
-          bankName: '${_groups[_selectedGroup].$1} • $refInput',
+          recipientName: biller.$2,
+          bankName: '${group.$2} • $refInput',
           amount: amount,
-          transactionRef: res.reference,
+          transactionRef: txRef,
           dateTimeText: DateTime.now().toString().substring(0, 16),
-          transactionFee: '₦100.00',
+          transactionFee: feeText,
         ),
       ),
     );
@@ -134,13 +233,14 @@ class _LifestyleCollectionsScreenState
                             onTap: () => setState(() {
                               _selectedGroup = idx;
                               _selectedBillerIndex = 0;
+                              _verifiedPayerName = null;
                             }),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Icon(
-                                  g.$3,
+                                  g.$4,
                                   color: active ? Colors.white : t.textAccent,
                                   size: 20,
                                 ),
@@ -148,7 +248,7 @@ class _LifestyleCollectionsScreenState
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      g.$1,
+                                      g.$2,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -161,7 +261,7 @@ class _LifestyleCollectionsScreenState
                                       ),
                                     ),
                                     Text(
-                                      g.$2,
+                                      g.$3,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -202,7 +302,7 @@ class _LifestyleCollectionsScreenState
                                 (i) => DropdownMenuItem(
                                   value: i,
                                   child: Text(
-                                    billers[i],
+                                    billers[i].$2,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -210,7 +310,10 @@ class _LifestyleCollectionsScreenState
                               ),
                               onChanged: (v) {
                                 if (v != null) {
-                                  setState(() => _selectedBillerIndex = v);
+                                  setState(() {
+                                    _selectedBillerIndex = v;
+                                    _verifiedPayerName = null;
+                                  });
                                 }
                               },
                             ),
@@ -220,16 +323,47 @@ class _LifestyleCollectionsScreenState
                               style: TextStyle(color: t.textMuted, fontSize: 12),
                             ),
                             const SizedBox(height: 6),
-                            TextField(
-                              controller: _refController,
-                              style: TextStyle(
-                                color: t.textPrimary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                              decoration: const InputDecoration(
-                                hintText: 'Enter RRR or customer reference',
-                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _refController,
+                                    style: TextStyle(
+                                      color: t.textPrimary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                    decoration: const InputDecoration(
+                                      hintText: 'Enter RRR or customer reference',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  height: 48,
+                                  child: OutlinedButton(
+                                    onPressed: _verifyingRef ? null : _verifyReference,
+                                    child: _verifyingRef
+                                        ? const SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(strokeWidth: 2),
+                                          )
+                                        : const Text('Verify'),
+                                  ),
+                                ),
+                              ],
                             ),
+                            if (_verifiedPayerName != null) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                'Verified: $_verifiedPayerName',
+                                style: TextStyle(
+                                  color: t.jade,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 14),
                             Text(
                               'Amount (₦)',

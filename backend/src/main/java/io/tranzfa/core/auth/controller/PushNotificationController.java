@@ -1,14 +1,17 @@
 package io.tranzfa.core.auth.controller;
 
+import com.google.firebase.messaging.FirebaseMessaging;
 import io.tranzfa.core.auth.dto.PushTokenRequest;
 import io.tranzfa.core.auth.model.entity.Identity;
 import io.tranzfa.core.auth.model.entity.PushDeviceToken;
 import io.tranzfa.core.auth.repository.PushDeviceTokenRepository;
 import io.tranzfa.core.auth.repository.CustomerRepository;
+import io.tranzfa.core.auth.service.CustomerNotificationService;
 import io.tranzfa.core.common.util.SecurityUtil;
 import io.tranzfa.core.common.exception.ConflictException;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,6 +28,8 @@ import java.util.Map;
 public class PushNotificationController {
     private final PushDeviceTokenRepository repository;
     private final CustomerRepository customerRepository;
+    private final CustomerNotificationService customerNotificationService;
+    private final ObjectProvider<FirebaseMessaging> firebaseMessaging;
     private final SecurityUtil securityUtil;
 
     @PostMapping
@@ -60,5 +65,31 @@ public class PushNotificationController {
         customer.setMarketingOptIn(Boolean.TRUE.equals(request.get("marketingOptIn")));
         customerRepository.save(customer);
         return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/status")
+    public ResponseEntity<Map<String, Object>> getPushStatus() {
+        Identity identity = securityUtil.getAuthenticatedIdentity();
+        int registeredDevices = repository.findAllByIdentity_Id(identity.getId()).size();
+        boolean fcmConfigured = firebaseMessaging.getIfAvailable() != null;
+        return ResponseEntity.ok(Map.of(
+                "pushDeliveryEnabled", fcmConfigured,
+                "registeredDeviceCount", registeredDevices
+        ));
+    }
+
+    @PostMapping("/test")
+    public ResponseEntity<Map<String, Object>> sendTestNotification() {
+        Identity identity = securityUtil.getAuthenticatedIdentity();
+        var note = customerNotificationService.publish(
+                identity,
+                "Tranzfa Security Alert",
+                "Push and in-app notification channel test verified.",
+                "security");
+        return ResponseEntity.ok(Map.of(
+                "sent", true,
+                "notificationId", note.id(),
+                "pushDeliveryEnabled", firebaseMessaging.getIfAvailable() != null
+        ));
     }
 }

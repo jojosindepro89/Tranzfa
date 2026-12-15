@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/AiService.dart';
 import '../services/AiVoiceBridge.dart';
+import '../services/ApiService.dart';
 import '../services/BankingService.dart';
 import '../theme/AppTheme.dart';
 import '../widgets/TranzfaUi.dart';
@@ -53,6 +54,14 @@ class _SupportCenterScreenState extends State<SupportCenterScreen> {
   void initState() {
     super.initState();
     _loadDefaultQueries();
+    if (ApiService.hasLiveSession) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          Provider.of<BankingService>(context, listen: false)
+              .refreshSupportHistory();
+        }
+      });
+    }
     if (widget.openInAppCallOnStart) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _openInAppCallSheet();
@@ -171,7 +180,7 @@ class _SupportCenterScreenState extends State<SupportCenterScreen> {
 
     setState(() => _isSendingEmail = true);
     final bank = Provider.of<BankingService>(context, listen: false);
-    final ticketId = bank.submitSupportEmailTicket(
+    final ticketId = await bank.submitSupportEmailTicketAsync(
       subject: subject,
       category: _selectedCategory,
       messageBody: body,
@@ -180,13 +189,17 @@ class _SupportCenterScreenState extends State<SupportCenterScreen> {
 
     setState(() {
       _isSendingEmail = false;
-      _lastSentTicketId = ticketId;
+      if (ticketId != null) {
+        _lastSentTicketId = ticketId;
+      }
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Email sent to $_supportEmail • Reference $ticketId',
+          ticketId != null
+              ? 'Email sent to $_supportEmail • Reference $ticketId'
+              : 'Could not send support ticket. Please check connection.',
         ),
       ),
     );
@@ -876,6 +889,7 @@ class _InAppCallScreenState extends State<_InAppCallScreen> {
   Timer? _callTicker;
 
   String _callState = 'Connecting In-App Voice...';
+  String? _activeCallRef;
   bool _isConnected = false;
   bool _isMuted = false;
   bool _isSpeakerOn = true;
@@ -891,6 +905,12 @@ class _InAppCallScreenState extends State<_InAppCallScreen> {
   void dispose() {
     _connectTimer?.cancel();
     _callTicker?.cancel();
+    if (_activeCallRef != null) {
+      unawaited(ApiService.endSupportCall(
+        callReference: _activeCallRef!,
+        durationSeconds: _elapsedSeconds,
+      ));
+    }
     _voiceProbe.dispose();
     super.dispose();
   }
@@ -904,11 +924,22 @@ class _InAppCallScreenState extends State<_InAppCallScreen> {
       _callState = 'Connecting In-App Voice...';
     });
 
+    if (ApiService.hasLiveSession) {
+      unawaited(ApiService.startSupportCall().then((session) {
+        final ref = session['callReference']?.toString();
+        if (ref != null && ref.isNotEmpty) {
+          _activeCallRef = ref;
+        }
+      }));
+    }
+
     _connectTimer = Timer(const Duration(milliseconds: 550), () {
       if (!mounted) return;
       setState(() {
         _isConnected = true;
-        _callState = 'Connected';
+        _callState = _activeCallRef != null
+            ? 'Connected • $_activeCallRef'
+            : 'Connected';
       });
       _callTicker = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted) return;
@@ -1220,30 +1251,71 @@ class _InAppCallScreenState extends State<_InAppCallScreen> {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          TextButton(
-                            onPressed: () {
-                              Navigator.of(context).pop();
-                              widget.onCarrierFallback();
-                            },
-                            style: TextButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: AppTheme.tranzfaBlue,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              TextButton(
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                  widget.onCarrierFallback();
+                                },
+                                style: TextButton.styleFrom(
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: AppTheme.tranzfaBlue,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                child: const Text(
+                                  'Switch Carrier',
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                               ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            child: const Text(
-                              'Switch Carrier',
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
+                              if (ApiService.hasLiveSession)
+                                TextButton(
+                                  onPressed: () async {
+                                    final messenger = ScaffoldMessenger.of(context);
+                                    final res = await ApiService.requestSupportCallback(
+                                      reason: 'Poor network during in-app call',
+                                    );
+                                    messenger.showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          res['success'] == true
+                                              ? 'Callback ${res['data']?['callReference'] ?? ''} scheduled.'
+                                              : (res['message']?.toString() ?? 'Callback request failed.'),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    minimumSize: const Size(0, 28),
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  child: const Text(
+                                    'Request Callback',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ],
                       ),

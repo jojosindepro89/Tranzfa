@@ -1443,6 +1443,160 @@ class BankingService extends ChangeNotifier {
     return ticketId;
   }
 
+  Future<Map<String, dynamic>> submitDisputeAsync({
+    required String reference,
+    required String category,
+    required String description,
+    required double amount,
+  }) async {
+    if (ApiService.hasLiveSession) {
+      final res = await ApiService.createDisputeTicket(
+        reference: reference,
+        category: category,
+        description: description,
+        amount: amount,
+      );
+      if (res['success'] == true && res['ticket'] is Map<String, dynamic>) {
+        final t = res['ticket'] as Map<String, dynamic>;
+        final ticketId = t['ticketNumber']?.toString() ?? 'DSP-LIVE';
+        _disputeTickets.insert(
+          0,
+          DisputeTicketItem(
+            id: ticketId,
+            reference: reference,
+            category: category,
+            description: description,
+            amount: amount,
+            status: t['status']?.toString() ?? 'OPEN',
+            createdAt: DateTime.now(),
+          ),
+        );
+        notifyListeners();
+        return {'success': true, 'ticketId': ticketId};
+      }
+      return {
+        'success': false,
+        'message': res['message']?.toString() ?? 'Unable to submit dispute.',
+      };
+    }
+
+    submitDispute(
+      reference: reference,
+      category: category,
+      description: description,
+      amount: amount,
+    );
+    return {'success': true, 'ticketId': _disputeTickets.first.id};
+  }
+
+  Future<String?> submitSupportEmailTicketAsync({
+    required String subject,
+    required String category,
+    required String messageBody,
+  }) async {
+    if (ApiService.hasLiveSession) {
+      final res = await ApiService.submitSupportTicket(
+        category: category,
+        subject: subject,
+        messageBody: messageBody,
+      );
+      if (res['success'] == true && res['ticket'] is Map<String, dynamic>) {
+        final t = res['ticket'] as Map<String, dynamic>;
+        final ticketId = t['ticketNumber']?.toString() ?? 'SUP-LIVE';
+        _disputeTickets.insert(
+          0,
+          DisputeTicketItem(
+            id: ticketId,
+            reference: subject.trim(),
+            category: category.trim().isEmpty ? 'Support Email' : category.trim(),
+            description: messageBody.trim(),
+            amount: 0,
+            status: t['deliveryStatus']?.toString() ?? 'QUEUED_IN_DESK',
+            createdAt: DateTime.now(),
+          ),
+        );
+        notifyListeners();
+        return ticketId;
+      }
+      return null;
+    }
+    return submitSupportEmailTicket(
+      subject: subject,
+      category: category,
+      messageBody: messageBody,
+    );
+  }
+
+  Future<void> refreshSupportHistory() async {
+    if (!ApiService.hasLiveSession) return;
+    final disputes = await ApiService.listDisputeTickets();
+    final tickets = await ApiService.listSupportTickets();
+    final combined = <DisputeTicketItem>[];
+    for (final raw in disputes) {
+      combined.add(DisputeTicketItem(
+        id: raw['ticketNumber']?.toString() ?? raw['id']?.toString() ?? 'DSP',
+        reference: raw['reference']?.toString() ?? '',
+        category: raw['category']?.toString() ?? 'Dispute',
+        description: raw['description']?.toString() ?? '',
+        amount: (raw['amount'] as num?)?.toDouble() ?? 0.0,
+        status: raw['status']?.toString() ?? 'OPEN',
+        createdAt: DateTime.tryParse(raw['createdAt']?.toString() ?? '') ??
+            DateTime.now(),
+      ));
+    }
+    for (final raw in tickets) {
+      combined.add(DisputeTicketItem(
+        id: raw['ticketNumber']?.toString() ?? raw['id']?.toString() ?? 'SUP',
+        reference: raw['subject']?.toString() ?? raw['reference']?.toString() ?? '',
+        category: raw['category']?.toString() ?? 'Support Email',
+        description: raw['description']?.toString() ?? '',
+        amount: 0.0,
+        status: raw['deliveryStatus']?.toString() ?? raw['status']?.toString() ?? 'OPEN',
+        createdAt: DateTime.tryParse(raw['createdAt']?.toString() ?? '') ??
+            DateTime.now(),
+      ));
+    }
+    if (combined.isNotEmpty) {
+      combined.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      _disputeTickets
+        ..clear()
+        ..addAll(combined);
+      notifyListeners();
+    }
+  }
+
+  void recordCollectionPayment({
+    required String reference,
+    required String billerName,
+    required String groupName,
+    required String payerReference,
+    required double amount,
+    double fee = 100.0,
+  }) {
+    if (activeAccount.balance >= amount + fee) {
+      activeAccount.balance -= (amount + fee);
+    }
+    _transactions.insert(
+      0,
+      TransactionItem(
+        id: reference,
+        recipientName: billerName,
+        recipientTagOrIban: '$groupName • $payerReference',
+        amount: amount,
+        currencyCode: activeAccount.code,
+        currencySymbol: activeAccount.symbol,
+        timestamp: DateTime.now(),
+        isIncome: false,
+        rail: RailType.interbankNip,
+        status: TransactionStatus.completed,
+        speedMetric: 'Instant Collection',
+        category: groupName,
+        accountId: activeAccount.id,
+      ),
+    );
+    notifyListeners();
+  }
+
   // Transactions & Bills
   final List<TransactionItem> _transactions = [];
   List<TransactionItem> get transactions => List.unmodifiable(_transactions);

@@ -48,7 +48,10 @@ import static org.assertj.core.api.Assertions.assertThat;
         "app.sms.provider=termii",
         "app.sms.sender-id=Tranzfa",
         "app.vtu.provider=vtung",
-        "app.vtu.base-url=https://sandbox.vtu.ng/v1"
+        "app.vtu.base-url=https://sandbox.vtu.ng/v1",
+        "app.collections.fee-ngn=100.0",
+        "app.support.email=support@tranzfa.ng",
+        "app.global.wire-fee-usd=2.50"
 })
 class AppPropertiesBindingTest {
 
@@ -58,7 +61,10 @@ class AppPropertiesBindingTest {
             OrebanProperties.class,
             CbnComplianceProperties.class,
             SmsProperties.class,
-            VtuProperties.class
+            VtuProperties.class,
+            CollectionsProperties.class,
+            SupportProperties.class,
+            GlobalProperties.class
     })
     static class TestConfig {
     }
@@ -75,6 +81,12 @@ class AppPropertiesBindingTest {
     private SmsProperties smsProperties;
     @Autowired
     private VtuProperties vtuProperties;
+    @Autowired
+    private CollectionsProperties collectionsProperties;
+    @Autowired
+    private SupportProperties supportProperties;
+    @Autowired
+    private GlobalProperties globalProperties;
 
     @Test
     @DisplayName("Should successfully bind AppProperties and CBN/Oreban integration records")
@@ -95,5 +107,8 @@ class AppPropertiesBindingTest {
         assertThat(smsProperties.notificationTypes()).containsExactlyInAnyOrder("transaction", "security", "account");
         assertThat(vtuProperties.provider()).isEqualTo("vtung");
         assertThat(vtuProperties.baseUrl()).isEqualTo("https://sandbox.vtu.ng/v1");
+        assertThat(collectionsProperties.feeNgn()).isEqualTo(100.0);
+        assertThat(supportProperties.email()).isEqualTo("support@tranzfa.ng");
+        assertThat(globalProperties.wireFeeUsd()).isEqualTo(2.50);
     }
 }

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:provider/provider.dart';
 import '../models/BankingModels.dart';
+import '../services/ApiService.dart';
 import '../services/BankingService.dart';
 import '../services/CoreBankingService.dart';
 import '../widgets/TranzfaUi.dart';
@@ -786,6 +787,18 @@ class _DisputesScreenState extends State<DisputesScreen> {
   final TextEditingController _refController = TextEditingController();
   final TextEditingController _amtController = TextEditingController();
   final TextEditingController _descController = TextEditingController();
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ApiService.hasLiveSession) {
+        Provider.of<BankingService>(context, listen: false)
+            .refreshSupportHistory();
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -876,24 +889,41 @@ class _DisputesScreenState extends State<DisputesScreen> {
                       const SizedBox(height: 16),
                       TranzfaPrimaryButton(
                         label: 'Log Dispute Ticket',
-                        onPressed: () {
+                        isLoading: _submitting,
+                        onPressed: () async {
                           final ref = _refController.text.trim();
                           final amt = double.tryParse(_amtController.text) ?? 0;
                           if (ref.isEmpty || amt <= 0) return;
-                          bankService.submitDispute(
+                          final messenger = ScaffoldMessenger.of(context);
+                          setState(() => _submitting = true);
+                          final res = await bankService.submitDisputeAsync(
                             reference: ref,
                             category: _category,
                             description: _descController.text.trim(),
                             amount: amt,
                           );
-                          _refController.clear();
-                          _amtController.clear();
-                          _descController.clear();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Dispute ticket logged for review.'),
-                            ),
-                          );
+                          if (!mounted) return;
+                          setState(() => _submitting = false);
+                          if (res['success'] == true) {
+                            _refController.clear();
+                            _amtController.clear();
+                            _descController.clear();
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Dispute ticket ${res['ticketId'] ?? ''} logged for review.',
+                                ),
+                              ),
+                            );
+                          } else {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  res['message']?.toString() ?? 'Could not submit dispute.',
+                                ),
+                              ),
+                            );
+                          }
                         },
                       ),
                       if (bankService.disputeTickets.isNotEmpty) ...[

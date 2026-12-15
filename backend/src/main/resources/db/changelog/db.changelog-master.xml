@@ -30,5 +30,8 @@
     <include file="migrations/023-remove-demo-customer-data.xml" relativeToChangelogFile="true"/>
     <include file="migrations/024-add-external-card-id-to-payment-cards.xml" relativeToChangelogFile="true"/>
     <include file="migrations/025-kyc-bvn-dob-documents.xml" relativeToChangelogFile="true"/>
+    <include file="migrations/026-create-collections-table.xml" relativeToChangelogFile="true"/>
+    <include file="migrations/027-create-disputes-and-support-tables.xml" relativeToChangelogFile="true"/>
+    <include file="migrations/028-create-global-fx-and-crypto-tables.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>
