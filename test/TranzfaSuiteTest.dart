@@ -1,6 +1,11 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
+import 'package:tranzfa_bank/models/BankingModels.dart';
 import 'package:tranzfa_bank/screens/AiAssistantScreen.dart';
 import 'package:tranzfa_bank/screens/BillsScreen.dart';
 import 'package:tranzfa_bank/screens/CardlessWithdrawalScreen.dart';
@@ -9,14 +14,16 @@ import 'package:tranzfa_bank/screens/DashboardScreen.dart';
 import 'package:tranzfa_bank/screens/ForgotPasswordScreen.dart';
 import 'package:tranzfa_bank/screens/InvoiceGeneratorScreen.dart';
 import 'package:tranzfa_bank/screens/LifestyleCollectionsScreen.dart';
-import 'package:tranzfa_bank/screens/NqrPaymentScreen.dart';
 import 'package:tranzfa_bank/screens/PersonalDetailsScreen.dart';
 import 'package:tranzfa_bank/screens/ProfileScreen.dart';
 import 'package:tranzfa_bank/screens/SendMoneyScreen.dart';
 import 'package:tranzfa_bank/screens/SupportCenterScreen.dart';
 import 'package:tranzfa_bank/screens/TransactionReceiptScreen.dart';
 import 'package:tranzfa_bank/screens/TranzfaGlobalScreen.dart';
+import 'package:tranzfa_bank/screens/TranzfaSavingsScreen.dart';
+import 'package:tranzfa_bank/services/AiService.dart';
 import 'package:tranzfa_bank/services/BankingService.dart';
+import 'package:tranzfa_bank/services/InvoicePdfService.dart';
 import 'package:tranzfa_bank/services/VtuService.dart';
 import 'package:tranzfa_bank/theme/AppTheme.dart';
 import 'package:tranzfa_bank/widgets/TranzfaCardStack.dart';
@@ -102,7 +109,7 @@ void main() {
         expect(find.byKey(const Key('dashboardQuickLogoBillPayments')), findsOneWidget);
         expect(find.byKey(const Key('dashboardQuickLogoCardServices')), findsOneWidget);
         expect(find.byKey(const Key('dashboardQuickLogoAirtime')), findsOneWidget);
-        expect(find.byKey(const Key('dashboardQuickLogoNqrPay')), findsOneWidget);
+        expect(find.byKey(const Key('dashboardQuickLogoSavings')), findsOneWidget);
         expect(find.byKey(const Key('dashboardQuickLogoCardless')), findsOneWidget);
         expect(find.byKey(const Key('dashboardQuickLogoGovTax')), findsOneWidget);
         expect(find.byKey(const Key('dashboardQuickLogoInvoice')), findsOneWidget);
@@ -111,7 +118,7 @@ void main() {
         expect(find.text('Bill Payments'), findsOneWidget);
         expect(find.text('Card Services'), findsOneWidget);
         expect(find.text('Airtime & Data'), findsOneWidget);
-        expect(find.text('QR Pay'), findsOneWidget);
+        expect(find.text('Savings'), findsOneWidget);
         expect(find.text('Cardless'), findsOneWidget);
         expect(find.text('Gov & Tax'), findsOneWidget);
         expect(find.text('Create Invoice'), findsOneWidget);
@@ -148,7 +155,7 @@ void main() {
     );
 
     testWidgets(
-      'Dashboard Quick Links route to Other Banks, Bills, Card Services, QR Pay, Cardless, Gov & Tax, and Invoice',
+      'Dashboard Quick Links route to Other Banks, Bills, Card Services, Savings, Cardless, Gov & Tax, and Invoice',
       (tester) async {
         await tester.binding.setSurfaceSize(const Size(390, 844));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -179,6 +186,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(CardsScreen), findsOneWidget);
         Navigator.of(tester.element(find.byType(CardsScreen))).pop();
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.byKey(const Key('dashboardQuickLogoSavings')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('dashboardQuickLogoSavings')));
+        await tester.pumpAndSettle();
+        expect(find.byType(TranzfaSavingsScreen), findsOneWidget);
+        Navigator.of(tester.element(find.byType(TranzfaSavingsScreen))).pop();
         await tester.pumpAndSettle();
 
         await tester.ensureVisible(find.byKey(const Key('dashboardQuickLogoInvoice')));
@@ -282,22 +297,35 @@ void main() {
         expect(find.text('Tranzfa AI Invoicing Pro'), findsNothing);
         expect(find.text('AI Smart Invoice Draft'), findsOneWidget);
 
+        await tester.ensureVisible(
+          find.widgetWithText(TextField, 'Customer Name'),
+        );
         await tester.enterText(
           find.widgetWithText(TextField, 'Customer Name'),
           'Tunde Adeyemi',
+        );
+        await tester.ensureVisible(
+          find.widgetWithText(TextField, 'Customer Phone or Email'),
         );
         await tester.enterText(
           find.widgetWithText(TextField, 'Customer Phone or Email'),
           '08035550192',
         );
+        await tester.ensureVisible(
+          find.widgetWithText(TextField, 'Add item description'),
+        );
         await tester.enterText(
           find.widgetWithText(TextField, 'Add item description'),
           'Brand Strategy Workshop',
+        );
+        await tester.ensureVisible(
+          find.widgetWithText(TextField, '₦ Price'),
         );
         await tester.enterText(
           find.widgetWithText(TextField, '₦ Price'),
           '35000',
         );
+        await tester.ensureVisible(find.byTooltip('Add line item'));
         await tester.tap(find.byTooltip('Add line item'));
         await tester.pump();
 
@@ -366,9 +394,9 @@ void main() {
         expect(find.text('Tranzfa Private Vault'), findsNothing);
         expect(find.text('Tranzfa Global'), findsNothing);
 
-        await tester.pumpWidget(_wrapWithApp(const NqrPaymentScreen()));
+        await tester.pumpWidget(_wrapWithApp(const TranzfaSavingsScreen()));
         await tester.pump(const Duration(milliseconds: 200));
-        expect(find.textContaining('NQR'), findsWidgets);
+        expect(find.textContaining('SafeLock'), findsWidgets);
 
         await tester.pumpWidget(_wrapWithApp(const CardlessWithdrawalScreen()));
         await tester.pump(const Duration(milliseconds: 200));
@@ -547,6 +575,306 @@ void main() {
 
         expect(find.text('Password Updated'), findsOneWidget);
         expect(service.verifyDemoPassword('NewBankVault#2026'), isTrue);
+      },
+    );
+
+    test(
+      'Tranzfa Savings SafeLock enforces target month lock, early-break fee deduction, and 0% penalty on maturity',
+      () {
+        final service = BankingService()
+          ..login('Demo User', 'demo@tranzfa.ng');
+        final startBalance = service.ngnAccounts.first.balance;
+        final maturity = DateTime.now().add(const Duration(days: 180));
+
+        final lockPlan = service.createSavingsPlan(
+          title: 'Rent SafeLock Test',
+          type: SavingsPlanType.safeLock,
+          targetAmount: 100000,
+          initialDeposit: 50000,
+          maturityDate: maturity,
+          isLocked: true,
+          earlyBreakPenaltyPercent: 10.0,
+        );
+
+        expect(lockPlan, isNotNull);
+        expect(lockPlan!.isLocked, isTrue);
+        expect(service.ngnAccounts.first.balance, closeTo(startBalance - 50000, 0.01));
+
+        // Early break before target maturity deducts 10% (₦5,000) and credits ₦45,000 net
+        final earlyBreak = service.withdrawFromSavingsPlan(
+          planId: lockPlan.id,
+          amount: 50000,
+          now: DateTime.now(),
+        );
+        expect(earlyBreak.success, isTrue);
+        expect(earlyBreak.wasEarlyBreak, isTrue);
+        expect(earlyBreak.penaltyPercent, closeTo(10.0, 0.01));
+        expect(earlyBreak.penaltyAmount, closeTo(5000.0, 0.01));
+        expect(earlyBreak.netCredited, closeTo(45000.0, 0.01));
+        expect(service.ngnAccounts.first.balance, closeTo(startBalance - 5000.0, 0.01));
+
+        // Full 0% penalty when withdrawn on or after maturity date
+        final secondBalance = service.ngnAccounts.first.balance;
+        final maturePlan = service.createSavingsPlan(
+          title: 'Tuition SafeLock Test',
+          type: SavingsPlanType.safeLock,
+          targetAmount: 40000,
+          initialDeposit: 20000,
+          maturityDate: maturity,
+          isLocked: true,
+          earlyBreakPenaltyPercent: 10.0,
+        );
+        expect(maturePlan, isNotNull);
+
+        final atMaturity = service.withdrawFromSavingsPlan(
+          planId: maturePlan!.id,
+          amount: 20000,
+          now: maturity.add(const Duration(days: 1)),
+        );
+        expect(atMaturity.success, isTrue);
+        expect(atMaturity.wasEarlyBreak, isFalse);
+        expect(atMaturity.penaltyPercent, 0.0);
+        expect(atMaturity.penaltyAmount, 0.0);
+        expect(atMaturity.netCredited, closeTo(20000.0, 0.01));
+        expect(service.ngnAccounts.first.balance, closeTo(secondBalance, 0.01));
+      },
+    );
+
+    testWidgets(
+      'TranzfaSavingsScreen creates locked target-month plan and deducts early break fee on withdrawal',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final service = BankingService()
+          ..login('Demo User', 'demo@tranzfa.ng');
+        final initialNgn = service.ngnAccounts.first.balance;
+
+        await tester.pumpWidget(
+          _wrapWithApp(
+            const TranzfaSavingsScreen(),
+            bankService: service,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Tranzfa Savings'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('savingsCreatePlanBtn')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('savingsTitleInput')),
+          'Business Reserve',
+        );
+        await tester.enterText(
+          find.byKey(const Key('savingsTargetInput')),
+          '200000',
+        );
+        await tester.enterText(
+          find.byKey(const Key('savingsDepositInput')),
+          '40000',
+        );
+        await tester.ensureVisible(find.byKey(const Key('savingsConfirmCreateBtn')));
+        await tester.tap(find.byKey(const Key('savingsConfirmCreateBtn')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Business Reserve'), findsOneWidget);
+        expect(service.ngnAccounts.first.balance, closeTo(initialNgn - 40000, 0.01));
+
+        final created = service.savingsPlans.firstWhere(
+          (p) => p.title == 'Business Reserve',
+        );
+
+        await tester.ensureVisible(
+          find.byKey(Key('savingsWithdraw_${created.id}')),
+        );
+        await tester.tap(find.byKey(Key('savingsWithdraw_${created.id}')));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Break SafeLock Early'), findsOneWidget);
+        await tester.enterText(
+          find.byKey(const Key('savingsWithdrawAmountInput')),
+          '40000',
+        );
+        await tester.enterText(
+          find.byKey(const Key('savingsWithdrawPinInput')),
+          '1234',
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('savingsConfirmWithdrawBtn')),
+        );
+        await tester.tap(find.byKey(const Key('savingsConfirmWithdrawBtn')));
+        await tester.pumpAndSettle();
+
+        expect(created.savedAmount, 0.0);
+        // 6-month default duration carries a 10% early break fee (₦4,000), netting ₦36,000
+        expect(service.ngnAccounts.first.balance, closeTo(initialNgn - 4000, 0.01));
+      },
+    );
+
+    test(
+      'InvoicePdfService builds valid %PDF-1.4 document both with and without embedded PNG logo',
+      () async {
+        final inv = TranzfaInvoice(
+          id: 'invPdf1',
+          invoiceNumber: 'TZF-INV-9012',
+          customerName: 'Chidi Logistics',
+          customerContact: 'chidi@logistics.ng',
+          summary: 'Cloud Setup',
+          items: const [
+            InvoiceLineItem(description: 'Cloud Setup', quantity: 2, unitPrice: 30000),
+          ],
+          totalAmount: 60000,
+          dueDateText: 'Due in 3 days',
+          createdAt: DateTime(2026, 12, 15),
+          paymentLink: 'https://pay.tranzfa.ng/inv/TZF-INV-9012',
+          businessName: 'Zara Digital Studio',
+          notes: 'Settle before Friday.',
+        );
+
+        final noLogoPdf = await InvoicePdfService.buildInvoicePdfBytes(
+          invoice: inv,
+          issuerName: 'Zara Digital Studio',
+          accountNumber: '2048591823',
+        );
+        final noLogoText = latin1.decode(noLogoPdf, allowInvalid: true);
+        expect(noLogoText, startsWith('%PDF-1.4'));
+        expect(noLogoText, contains('Zara Digital Studio'));
+        expect(noLogoText, contains('Chidi Logistics'));
+        expect(noLogoText, contains('NGN 60,000.00'));
+        expect(noLogoText, isNot(contains('/Subtype /Image')));
+        expect(noLogoText, contains('%%EOF'));
+
+        final png1x1 = base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        );
+        final withLogoPdf = await InvoicePdfService.buildInvoicePdfBytes(
+          invoice: inv,
+          issuerName: 'Zara Digital Studio',
+          accountNumber: '2048591823',
+          logoBytes: Uint8List.fromList(png1x1),
+        );
+        final withLogoText = latin1.decode(withLogoPdf, allowInvalid: true);
+        expect(withLogoText, startsWith('%PDF-1.4'));
+        expect(withLogoText, contains('/Subtype /Image'));
+        expect(withLogoText, contains('/Filter /FlateDecode'));
+        expect(withLogoText, contains('%%EOF'));
+      },
+    );
+
+    testWidgets(
+      'InvoiceGeneratorScreen uses OpenAI key for AI draft, supports optional logo upload, and exports PDF',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        addTearDown(() {
+          AiService.resetDebugState();
+          InvoicePdfService.debugSaveOverride = null;
+          InvoicePdfService.debugShareOverride = null;
+        });
+
+        AiService.configureOpenAiForDebug(
+          apiKey: 'sk-proj-test-key-0001',
+          model: 'gpt-4.1-mini',
+        );
+        String? capturedAuth;
+        AiService.httpClient = MockClient((request) async {
+          capturedAuth = request.headers['Authorization'];
+          return http.Response(
+            jsonEncode({
+              'output': [
+                {
+                  'content': [
+                    {
+                      'type': 'output_text',
+                      'text': jsonEncode({
+                        'title': 'Product Design Retainer',
+                        'customerName': 'Bola Ventures',
+                        'customerContact': 'accounts@bolaventures.ng',
+                        'dueDays': 3,
+                        'notes': 'Payable to Tranzfa NUBAN.',
+                        'items': [
+                          {
+                            'description': 'UI Design System',
+                            'quantity': 2,
+                            'unitPrice': 45000,
+                          },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              ],
+            }),
+            200,
+          );
+        });
+
+        Uint8List? savedPdfBytes;
+        Uint8List? sharedPdfBytes;
+        InvoicePdfService.debugSaveOverride = (bytes, name) async {
+          savedPdfBytes = bytes;
+          return 'Downloads/Tranzfa/$name';
+        };
+        InvoicePdfService.debugShareOverride = (bytes, name, title) async {
+          sharedPdfBytes = bytes;
+          return true;
+        };
+
+        final png1x1 = Uint8List.fromList(
+          base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+          ),
+        );
+
+        final service = BankingService()
+          ..login('Adaobi Okafor', 'demo@tranzfa.ng');
+
+        await tester.pumpWidget(
+          _wrapWithApp(
+            InvoiceGeneratorScreen(
+              debugLogoPicker: () async => png1x1,
+            ),
+            bankService: service,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('invoiceAiPromptInput')),
+          'UI Design System 2 sprints for Bola Ventures at 45000 each',
+        );
+        await tester.tap(find.byKey(const Key('invoiceAiGenerateBtn')));
+        await tester.pumpAndSettle();
+
+        expect(capturedAuth, 'Bearer sk-proj-test-key-0001');
+        expect(find.text('Bola Ventures'), findsOneWidget);
+        expect(find.text('UI Design System'), findsOneWidget);
+
+        await tester.ensureVisible(find.byKey(const Key('invoiceUploadLogoBtn')));
+        await tester.tap(find.byKey(const Key('invoiceUploadLogoBtn')));
+        await tester.pumpAndSettle();
+        expect(find.text('Business Logo Attached'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Create Invoice & Payment Link'));
+        await tester.tap(find.text('Create Invoice & Payment Link'));
+        await tester.pumpAndSettle();
+
+        expect(savedPdfBytes, isNotNull);
+        final pdfStr = latin1.decode(savedPdfBytes!, allowInvalid: true);
+        expect(pdfStr, startsWith('%PDF-1.4'));
+        expect(pdfStr, contains('/Subtype /Image'));
+        expect(pdfStr, contains('NGN 90,000.00'));
+
+        expect(find.byKey(const Key('invoiceViewPdfBtn')), findsOneWidget);
+        await tester.ensureVisible(find.byKey(const Key('invoiceSharePdfBtn')));
+        await tester.tap(find.byKey(const Key('invoiceSharePdfBtn')));
+        await tester.pumpAndSettle();
+
+        expect(sharedPdfBytes, isNotNull);
+        expect(sharedPdfBytes!.length, savedPdfBytes!.length);
       },
     );
   });

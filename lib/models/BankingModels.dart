@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 enum AccountType { fiat, crypto, stablecoin, savings, current }
 
 enum RailType {
@@ -460,6 +462,9 @@ class TranzfaInvoice {
   String status;
   final DateTime createdAt;
   final String paymentLink;
+  final String businessName;
+  final String notes;
+  final Uint8List? businessLogoBytes;
 
   TranzfaInvoice({
     required this.id,
@@ -473,5 +478,98 @@ class TranzfaInvoice {
     this.status = 'PENDING',
     required this.createdAt,
     required this.paymentLink,
+    this.businessName = 'Tranzfa Merchant',
+    this.notes = '',
+    this.businessLogoBytes,
+  });
+}
+
+enum SavingsPlanType { target, safeLock }
+
+class TranzfaSavingsPlan {
+  final String id;
+  final String title;
+  final SavingsPlanType type;
+  double savedAmount;
+  final double targetAmount;
+  final int targetMonths;
+  final DateTime createdAt;
+  final DateTime maturityDate;
+  final bool isLocked;
+  final double earlyBreakPenaltyPercent;
+  String status; // ACTIVE, MATURED, BROKEN, COMPLETED
+
+  TranzfaSavingsPlan({
+    required this.id,
+    required this.title,
+    required this.type,
+    required this.savedAmount,
+    required this.targetAmount,
+    required this.targetMonths,
+    required this.createdAt,
+    required this.maturityDate,
+    required this.isLocked,
+    this.earlyBreakPenaltyPercent = 10.0,
+    this.status = 'ACTIVE',
+  });
+
+  bool isMaturedAt(DateTime now) => !now.isBefore(maturityDate);
+  bool get isMatured => isMaturedAt(DateTime.now());
+  bool get hasEarlyPenalty => isLocked && !isMatured;
+
+  double effectivePenaltyPercentAt(DateTime now) =>
+      (isLocked && !isMaturedAt(now)) ? earlyBreakPenaltyPercent : 0.0;
+
+  double get progress => targetAmount > 0
+      ? (savedAmount / targetAmount).clamp(0.0, 1.0)
+      : (savedAmount > 0 ? 1.0 : 0.0);
+
+  int daysRemainingAt(DateTime now) {
+    final diff = maturityDate.difference(now).inDays;
+    return diff < 0 ? 0 : diff;
+  }
+
+  String get formattedMaturityMonth {
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${months[maturityDate.month - 1]} ${maturityDate.year}';
+  }
+
+  static double recommendedPenaltyPercentForMonths(int months) {
+    if (months <= 3) return 5.0;
+    if (months <= 9) return 10.0;
+    return 15.0;
+  }
+}
+
+class SavingsWithdrawalResult {
+  final bool success;
+  final double grossAmount;
+  final double penaltyAmount;
+  final double penaltyPercent;
+  final double netCredited;
+  final bool wasEarlyBreak;
+  final String message;
+
+  const SavingsWithdrawalResult({
+    required this.success,
+    required this.grossAmount,
+    required this.penaltyAmount,
+    required this.penaltyPercent,
+    required this.netCredited,
+    required this.wasEarlyBreak,
+    required this.message,
   });
 }

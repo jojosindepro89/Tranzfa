@@ -12,7 +12,7 @@ import 'package:tranzfa_bank/screens/LifestyleCollectionsScreen.dart';
 import 'package:tranzfa_bank/screens/AiAssistantScreen.dart';
 import 'package:tranzfa_bank/screens/LoginScreen.dart';
 import 'package:tranzfa_bank/screens/NotificationsScreen.dart';
-import 'package:tranzfa_bank/screens/NqrPaymentScreen.dart';
+import 'package:tranzfa_bank/screens/TranzfaSavingsScreen.dart';
 import 'package:tranzfa_bank/screens/OnboardingScreen.dart';
 import 'package:tranzfa_bank/screens/PersonalDetailsScreen.dart';
 import 'package:tranzfa_bank/screens/ProfileScreen.dart';
@@ -40,7 +40,7 @@ void main() {
     ('CardsScreen', () => const CardsScreen()),
     ('TranzfaGlobalScreen', () => const TranzfaGlobalScreen(asNavTab: true)),
     ('InvoiceGeneratorScreen', () => const InvoiceGeneratorScreen()),
-    ('NqrPaymentScreen', () => const NqrPaymentScreen()),
+    ('TranzfaSavingsScreen', () => const TranzfaSavingsScreen()),
     ('CardlessWithdrawalScreen', () => const CardlessWithdrawalScreen()),
     ('LifestyleCollectionsScreen', () => const LifestyleCollectionsScreen()),
     ('AiAssistantScreen', () => const AiAssistantScreen()),

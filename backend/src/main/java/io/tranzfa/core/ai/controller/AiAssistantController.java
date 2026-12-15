@@ -5,6 +5,8 @@ import io.tranzfa.core.ai.dto.AiChatResponse;
 import io.tranzfa.core.ai.dto.AiDataConsentRequest;
 import io.tranzfa.core.ai.dto.AiDataConsentResponse;
 import io.tranzfa.core.ai.dto.AiInsightResponse;
+import io.tranzfa.core.ai.dto.AiInvoiceDraftRequest;
+import io.tranzfa.core.ai.dto.AiInvoiceDraftResponse;
 import io.tranzfa.core.ai.service.AiAssistantService;
 import io.tranzfa.core.common.util.SecurityUtil;
 import jakarta.validation.Valid;
@@ -53,6 +55,12 @@ public class AiAssistantController {
     @PostMapping("/insights")
     public AiInsightResponse generateInsights(@RequestBody(required = false) Map<String, Object> accountContext) {
         return service.insights(securityUtil.getAuthenticatedIdentity(), accountContext);
+    }
+
+    @PostMapping("/invoice-draft")
+    public AiInvoiceDraftResponse draftInvoice(@Valid @RequestBody AiInvoiceDraftRequest request) {
+        securityUtil.getAuthenticatedIdentity();
+        return service.draftInvoice(request);
     }
 
     @PostMapping(value = "/transcribe", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

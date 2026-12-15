@@ -363,7 +363,7 @@ class BankingService extends ChangeNotifier {
             'NGN NUBAN Account',
             'Instant Interbank Transfers',
             'Airtime, Data & Utility Bills',
-            'NQR Scan & Pay',
+            'Tranzfa Savings & SafeLock Vaults',
           ],
           status: _currentKycTier == KycTierLevel.tier1
               ? KycVerificationStatus.verified
@@ -1118,6 +1118,228 @@ class BankingService extends ChangeNotifier {
 
   // Cardless Withdrawal Paycodes
   final List<CardlessPaycodeItem> _cardlessPaycodes = [];
+
+  // Tranzfa Savings & SafeLock Vaults
+  final List<TranzfaSavingsPlan> _savingsPlans = [];
+  List<TranzfaSavingsPlan> get savingsPlans => List.unmodifiable(_savingsPlans);
+
+  double get totalSavingsBalance => _savingsPlans
+      .where((p) => p.savedAmount > 0)
+      .fold<double>(0.0, (sum, p) => sum + p.savedAmount);
+
+  double get lockedSavingsBalance => _savingsPlans
+      .where((p) => p.isLocked && p.savedAmount > 0)
+      .fold<double>(0.0, (sum, p) => sum + p.savedAmount);
+
+  double get targetSavingsBalance => _savingsPlans
+      .where((p) => !p.isLocked && p.savedAmount > 0)
+      .fold<double>(0.0, (sum, p) => sum + p.savedAmount);
+
+  TranzfaSavingsPlan? createSavingsPlan({
+    required String title,
+    required SavingsPlanType type,
+    required double targetAmount,
+    required double initialDeposit,
+    required DateTime maturityDate,
+    required bool isLocked,
+    double? earlyBreakPenaltyPercent,
+  }) {
+    final cleanTitle = SecurityService.sanitizeTextInput(title, maxLength: 60);
+    if (cleanTitle.isEmpty || targetAmount <= 0 || initialDeposit < 0) {
+      return null;
+    }
+    final ngn = ngnAccounts.first;
+    if (initialDeposit > 0 && ngn.balance < initialDeposit) {
+      return null;
+    }
+
+    final now = DateTime.now();
+    final monthDelta = ((maturityDate.year - now.year) * 12) +
+        (maturityDate.month - now.month);
+    final months = monthDelta < 1 ? 1 : monthDelta;
+    final penaltyPct = isLocked
+        ? (earlyBreakPenaltyPercent ??
+            TranzfaSavingsPlan.recommendedPenaltyPercentForMonths(months))
+        : 0.0;
+
+    if (initialDeposit > 0) {
+      ngn.balance -= initialDeposit;
+    }
+
+    final plan = TranzfaSavingsPlan(
+      id: 'sav_${now.microsecondsSinceEpoch}',
+      title: cleanTitle,
+      type: type,
+      savedAmount: initialDeposit,
+      targetAmount: targetAmount,
+      targetMonths: months,
+      createdAt: now,
+      maturityDate: maturityDate,
+      isLocked: isLocked,
+      earlyBreakPenaltyPercent: penaltyPct,
+      status: 'ACTIVE',
+    );
+    _savingsPlans.insert(0, plan);
+
+    if (initialDeposit > 0) {
+      _transactions.insert(
+        0,
+        TransactionItem(
+          id: 'SAV-${now.millisecondsSinceEpoch.toString().substring(6)}',
+          recipientName: isLocked
+              ? 'SafeLock • ${plan.title}'
+              : 'Target Savings • ${plan.title}',
+          recipientTagOrIban: 'Maturity ${plan.formattedMaturityMonth}',
+          amount: initialDeposit,
+          currencyCode: 'NGN',
+          currencySymbol: '₦',
+          timestamp: now,
+          isIncome: false,
+          rail: RailType.ownAccount,
+          status: TransactionStatus.completed,
+          speedMetric: isLocked ? 'Locked Vault' : 'Savings Goal',
+          category: 'Savings',
+          accountId: ngn.id,
+        ),
+      );
+    }
+
+    notifyListeners();
+    return plan;
+  }
+
+  bool topUpSavingsPlan(String planId, double amount) {
+    if (amount <= 0 || !amount.isFinite) return false;
+    final idx = _savingsPlans.indexWhere((p) => p.id == planId);
+    if (idx < 0) return false;
+    final plan = _savingsPlans[idx];
+    final ngn = ngnAccounts.first;
+    if (ngn.balance < amount) return false;
+
+    final now = DateTime.now();
+    ngn.balance -= amount;
+    plan.savedAmount += amount;
+    plan.status = 'ACTIVE';
+    _transactions.insert(
+      0,
+      TransactionItem(
+        id: 'SAV-${now.millisecondsSinceEpoch.toString().substring(6)}',
+        recipientName: 'Savings Deposit • ${plan.title}',
+        recipientTagOrIban: plan.isLocked
+            ? 'SafeLock • ${plan.formattedMaturityMonth}'
+            : 'Target • ${plan.formattedMaturityMonth}',
+        amount: amount,
+        currencyCode: 'NGN',
+        currencySymbol: '₦',
+        timestamp: now,
+        isIncome: false,
+        rail: RailType.ownAccount,
+        status: TransactionStatus.completed,
+        speedMetric: 'Instant',
+        category: 'Savings',
+        accountId: ngn.id,
+      ),
+    );
+    notifyListeners();
+    return true;
+  }
+
+  SavingsWithdrawalResult withdrawFromSavingsPlan({
+    required String planId,
+    required double amount,
+    DateTime? now,
+  }) {
+    if (amount <= 0 || !amount.isFinite) {
+      return const SavingsWithdrawalResult(
+        success: false,
+        grossAmount: 0,
+        penaltyAmount: 0,
+        penaltyPercent: 0,
+        netCredited: 0,
+        wasEarlyBreak: false,
+        message: 'Enter a valid withdrawal amount.',
+      );
+    }
+    final idx = _savingsPlans.indexWhere((p) => p.id == planId);
+    if (idx < 0) {
+      return const SavingsWithdrawalResult(
+        success: false,
+        grossAmount: 0,
+        penaltyAmount: 0,
+        penaltyPercent: 0,
+        netCredited: 0,
+        wasEarlyBreak: false,
+        message: 'Savings plan not found.',
+      );
+    }
+    final plan = _savingsPlans[idx];
+    if (amount > plan.savedAmount) {
+      return const SavingsWithdrawalResult(
+        success: false,
+        grossAmount: 0,
+        penaltyAmount: 0,
+        penaltyPercent: 0,
+        netCredited: 0,
+        wasEarlyBreak: false,
+        message: 'Amount exceeds available plan balance.',
+      );
+    }
+
+    final effectiveNow = now ?? DateTime.now();
+    final earlyBreak = plan.isLocked && !plan.isMaturedAt(effectiveNow);
+    final penaltyPercent = plan.effectivePenaltyPercentAt(effectiveNow);
+    final penaltyAmount =
+        double.parse((amount * (penaltyPercent / 100.0)).toStringAsFixed(2));
+    final netCredited =
+        double.parse((amount - penaltyAmount).toStringAsFixed(2));
+
+    plan.savedAmount =
+        double.parse((plan.savedAmount - amount).toStringAsFixed(2));
+    if (plan.savedAmount <= 0.01) {
+      plan.savedAmount = 0.0;
+      plan.status = earlyBreak ? 'BROKEN' : 'COMPLETED';
+    } else if (plan.isMaturedAt(effectiveNow)) {
+      plan.status = 'MATURED';
+    }
+
+    final ngn = ngnAccounts.first;
+    ngn.balance += netCredited;
+    _transactions.insert(
+      0,
+      TransactionItem(
+        id: 'SAV-${effectiveNow.millisecondsSinceEpoch.toString().substring(6)}',
+        recipientName: earlyBreak
+            ? 'Early Break • ${plan.title}'
+            : 'Savings Payout • ${plan.title}',
+        recipientTagOrIban: earlyBreak
+            ? '${penaltyPercent.toStringAsFixed(0)}% Break Penalty (-₦${penaltyAmount.toStringAsFixed(2)})'
+            : '0% Penalty • Matured',
+        amount: netCredited,
+        currencyCode: 'NGN',
+        currencySymbol: '₦',
+        timestamp: effectiveNow,
+        isIncome: true,
+        rail: RailType.ownAccount,
+        status: TransactionStatus.completed,
+        speedMetric: earlyBreak ? 'Early Break' : '0% Fee',
+        category: 'Savings',
+        accountId: ngn.id,
+      ),
+    );
+    notifyListeners();
+
+    return SavingsWithdrawalResult(
+      success: true,
+      grossAmount: amount,
+      penaltyAmount: penaltyAmount,
+      penaltyPercent: penaltyPercent,
+      netCredited: netCredited,
+      wasEarlyBreak: earlyBreak,
+      message: earlyBreak
+          ? 'SafeLock broken early. ${penaltyPercent.toStringAsFixed(0)}% fee (₦${penaltyAmount.toStringAsFixed(2)}) deducted; ₦${netCredited.toStringAsFixed(2)} credited.'
+          : '₦${netCredited.toStringAsFixed(2)} moved to your Naira account with 0% fee.',
+    );
+  }
   List<CardlessPaycodeItem> get cardlessPaycodes =>
       List.unmodifiable(_cardlessPaycodes);
 
@@ -1548,6 +1770,37 @@ class BankingService extends ChangeNotifier {
         ),
       ]);
     }
+    if (_savingsPlans.isEmpty && _isDemoSession) {
+      final now = DateTime.now();
+      _savingsPlans.addAll([
+        TranzfaSavingsPlan(
+          id: 'savDemoSafeLock',
+          title: 'House Rent SafeLock',
+          type: SavingsPlanType.safeLock,
+          savedAmount: 120000.0,
+          targetAmount: 300000.0,
+          targetMonths: 6,
+          createdAt: now.subtract(const Duration(days: 14)),
+          maturityDate: DateTime(now.year, now.month + 6, now.day),
+          isLocked: true,
+          earlyBreakPenaltyPercent: 10.0,
+          status: 'ACTIVE',
+        ),
+        TranzfaSavingsPlan(
+          id: 'savDemoTarget',
+          title: 'Emergency Target',
+          type: SavingsPlanType.target,
+          savedAmount: 45000.0,
+          targetAmount: 150000.0,
+          targetMonths: 3,
+          createdAt: now.subtract(const Duration(days: 5)),
+          maturityDate: DateTime(now.year, now.month + 3, now.day),
+          isLocked: false,
+          earlyBreakPenaltyPercent: 0.0,
+          status: 'ACTIVE',
+        ),
+      ]);
+    }
   }
 
   void logout() {
@@ -1597,6 +1850,7 @@ class BankingService extends ChangeNotifier {
     _cardlessPaycodes.clear();
     _disputeTickets.clear();
     _invoices.clear();
+    _savingsPlans.clear();
     notifyListeners();
   }
 
@@ -1784,24 +2038,6 @@ class BankingService extends ChangeNotifier {
       message: 'Transfer successful.',
       timestamp: DateTime.now(),
     );
-  }
-
-  Future<bool> executeNqrPayment({
-    required String merchantName,
-    required String merchantCode,
-    required double amount,
-  }) async {
-    final res = await executeTranzfaTransfer(
-      rail: RailType.intraBank,
-      accountNumber: merchantCode.padRight(10, '0').substring(0, 10),
-      bankCode: 'NQR',
-      bankName: 'NQR Scan & Pay',
-      recipientName: merchantName,
-      amount: amount,
-      sourceAccountId: ngnAccounts.first.id,
-      narration: 'NQR Payment $merchantCode',
-    );
-    return res.success;
   }
 
   Future<bool> executeVtuPayment({

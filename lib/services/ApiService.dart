@@ -916,6 +916,35 @@ class ApiService {
     return {'success': false, 'message': 'AI insights are unavailable until the service is connected.'};
   }
 
+  static Future<Map<String, dynamic>> generateAiInvoiceDraft({
+    required String prompt,
+    String? businessName,
+  }) async {
+    final targetBase = authBaseUrl.trim().isNotEmpty ? authBaseUrl : baseUrl;
+    if (_jwtToken == null || targetBase.trim().isEmpty) {
+      return {'success': false, 'message': 'AI invoice drafting is unavailable until connected.'};
+    }
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$targetBase/api/v1/ai/invoice-draft'),
+            headers: _getHeaders(),
+            body: jsonEncode({
+              'prompt': prompt,
+              if (businessName != null && businessName.trim().isNotEmpty)
+                'businessName': businessName.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 35));
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return _responseData(_decodeObject(response.body));
+      }
+    } catch (e) {
+      if (kDebugMode) debugPrint('ApiService generateAiInvoiceDraft failed.');
+    }
+    return {'success': false, 'message': 'Could not generate AI invoice draft.'};
+  }
+
   static Future<Map<String, dynamic>> transcribeAiVoice({
     required Uint8List audioBytes,
     String filename = 'voiceNote.m4a',

@@ -1120,6 +1120,61 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                         ),
                         const SizedBox(width: 8),
                         InkWell(
+                          key: const Key('aiRefreshAnalysisBtn'),
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () async {
+                            if (_includeAccountData != true) {
+                              final allowed = await _chooseAiDataSharing(
+                                forcePrompt: true,
+                              );
+                              if (!allowed || !mounted) return;
+                            }
+                            final bankService = Provider.of<BankingService>(
+                              context,
+                              listen: false,
+                            );
+                            final refreshed =
+                                await AiService.getDashboardInsight(
+                              bankService,
+                              forceRefresh: true,
+                            );
+                            if (mounted) {
+                              setState(() => _liveInsight = refreshed);
+                            }
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: t.surface,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: t.border),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 13,
+                                  color: t.textAccent,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Analyze',
+                                  style: TextStyle(
+                                    color: t.textAccent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        InkWell(
                           borderRadius: BorderRadius.circular(14),
                           onTap: () => _sendMessage(
                             'Give me practical recommendations for: ${insight.headline}. ${insight.summary}',

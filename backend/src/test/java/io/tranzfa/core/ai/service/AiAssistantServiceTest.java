@@ -8,6 +8,8 @@ import io.tranzfa.core.ai.dto.AiChatResponse;
 import io.tranzfa.core.ai.dto.AiDataConsentRequest;
 import io.tranzfa.core.ai.dto.AiDataConsentResponse;
 import io.tranzfa.core.ai.dto.AiInsightResponse;
+import io.tranzfa.core.ai.dto.AiInvoiceDraftRequest;
+import io.tranzfa.core.ai.dto.AiInvoiceDraftResponse;
 import io.tranzfa.core.ai.model.entity.AiDataConsent;
 import io.tranzfa.core.ai.repository.AiDataConsentRepository;
 import io.tranzfa.core.auth.dto.UserProfileResponse;
@@ -290,6 +292,36 @@ class AiAssistantServiceTest {
 
         assertThat(response.success()).isTrue();
         assertThat(response.reply()).contains("Tranzfa Digital Bank");
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("Invoice draft uses OpenAI responses API, redacts sensitive numbers, and parses itemized items")
+    void draftInvoiceCallsOpenAiAndParsesItems() {
+        server.expect(requestTo("https://api.openai.com/v1/responses"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer sk-test-1234"))
+                .andExpect(content().string(containsString("[REDACTED NUMBER]")))
+                .andExpect(content().string(not(containsString("0123456789"))))
+                .andRespond(withSuccess(
+                        """
+                        {"output":[{"content":[{"type":"output_text","text":"{\\"title\\":\\"Website Design\\",\\"customerName\\":\\"Tunde Adeyemi\\",\\"customerContact\\":\\"tunde@example.ng\\",\\"dueDays\\":3,\\"notes\\":\\"Payable via NUBAN\\",\\"items\\":[{\\"description\\":\\"UI Design\\",\\"quantity\\":2,\\"unitPrice\\":42500}]}"}]}]}
+                        """,
+                        MediaType.APPLICATION_JSON
+                ));
+
+        AiInvoiceDraftResponse response = service.draftInvoice(
+                new AiInvoiceDraftRequest("UI design for Tunde account 0123456789, 2 pages at 42500 each", "Ada Studios")
+        );
+
+        assertThat(response.success()).isTrue();
+        assertThat(response.source()).isEqualTo("ai");
+        assertThat(response.customerName()).isEqualTo("Tunde Adeyemi");
+        assertThat(response.dueDays()).isEqualTo(3);
+        assertThat(response.items()).hasSize(1);
+        assertThat(response.items().get(0).description()).isEqualTo("UI Design");
+        assertThat(response.items().get(0).quantity()).isEqualTo(2);
+        assertThat(response.items().get(0).unitPrice()).isEqualTo(42500.0);
         server.verify();
     }
 }

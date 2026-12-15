@@ -528,8 +528,67 @@ void main() {
         expect(insight.highlightValue, '₦185,000.00');
         expect(insight.summary, isNot(contains('on food this week')));
         expect(snapshot.containsKey('spendSummary'), isTrue);
+        expect(snapshot.containsKey('savingsSummary'), isTrue);
         expect(snapshot.containsKey('growSummary'), isFalse);
         expect(snapshot.containsKey('yieldSummary'), isFalse);
+      },
+    );
+
+    testWidgets(
+      'Analyze button calls OpenAI analysis endpoint with savings and wallet snapshot when consented',
+      (tester) async {
+        AiService.configureOpenAiForDebug(
+          apiKey: 'sk-proj-analysis-test-0001',
+          model: 'gpt-4.1-mini',
+        );
+        AiService.httpClient = MockClient((request) async {
+          expect(request.headers['Authorization'], 'Bearer sk-proj-analysis-test-0001');
+          return http.Response(
+            jsonEncode({
+              'output': [
+                {
+                  'content': [
+                    {
+                      'type': 'output_text',
+                      'text': jsonEncode({
+                        'badge': 'AI ANALYSIS',
+                        'headline': 'Strong SafeLock savings momentum',
+                        'highlightValue': '₦165,000',
+                        'summary': 'You hold ₦165,000 across SafeLock and Target savings alongside ₦250,000 wallet liquidity.',
+                        'recommendation': 'Automate weekly SafeLock top ups after salary credit.',
+                        'actionRoute': 'transactions',
+                      }),
+                    },
+                  ],
+                },
+              ],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        });
+
+        final bank = BankingService()..login('Demo User', 'demo@tranzfa.test');
+
+        await tester.pumpWidget(
+          _wrapWithBanking(
+            AiAssistantScreen(
+              voiceRecorder: _FakeVoiceRecorder(),
+              voicePlayer: _FakeVoicePlayer(),
+            ),
+            service: bank,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('aiRefreshAnalysisBtn')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Share account data'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('AI ANALYSIS'), findsOneWidget);
+        expect(find.text('Strong SafeLock savings momentum'), findsOneWidget);
       },
     );
 

@@ -9,6 +9,9 @@ import io.tranzfa.core.ai.dto.AiChatResponse;
 import io.tranzfa.core.ai.dto.AiDataConsentRequest;
 import io.tranzfa.core.ai.dto.AiDataConsentResponse;
 import io.tranzfa.core.ai.dto.AiInsightResponse;
+import io.tranzfa.core.ai.dto.AiInvoiceDraftItem;
+import io.tranzfa.core.ai.dto.AiInvoiceDraftRequest;
+import io.tranzfa.core.ai.dto.AiInvoiceDraftResponse;
 import io.tranzfa.core.ai.model.entity.AiDataConsent;
 import io.tranzfa.core.ai.repository.AiDataConsentRepository;
 import io.tranzfa.core.auth.dto.UserProfileResponse;
@@ -46,8 +49,13 @@ public class AiAssistantService {
     private static final Set<String> ALLOWED_CLIENT_CONTEXT_KEYS = Set.of(
             "activeCurrency",
             "balances",
+            "totalPortfolioNgnEquivalent",
+            "kycTier",
+            "dailyLimitNgn",
+            "frozenCardCount",
             "billSummary",
             "spendSummary",
+            "savingsSummary",
             "yieldSummary",
             "cardCount",
             "todaySpentNgn"
@@ -59,7 +67,7 @@ public class AiAssistantService {
             STRICT DOMAIN SCOPE:
             ONLY answer questions directly about Tranzfa Digital Bank, banking, payments, personal finance, and the Tranzfa app:
             • Naira (₦ / NGN) and multi currency wallets (USD, EUR, GBP, stablecoins), FX swaps, transfers, request money, fees, and settlement
-            • Tranzfa app features: Home dashboard, Bills & VTU (airtime, data with MTN/Airtel/Glo/9mobile detection, electricity DISCOs, cable TV), Virtual Cards, Yield Vaults, KYC tiers and daily limits, CBN review holds, PIN/biometric security, receipts, and voice support
+            • Tranzfa app features: Home dashboard, Bills & VTU (airtime, data with MTN/Airtel/Glo/9mobile detection, electricity DISCOs, cable TV), Verve and Mastercard cards, Tranzfa Savings (SafeLock and Target vaults), AI PDF Invoices and Instant Payment Links, KYC tiers and daily limits, CBN review holds, PIN/biometric security, receipts, and voice support
             • Personal Naira budgeting, bill spend control, saving goals, banking fraud/scam prevention, and reviewing bank statements, invoices, utility tokens, or payment receipts
             • Troubleshooting issues inside the Tranzfa app (ask which screen, what happened, and any non-sensitive error text)
 
@@ -228,6 +236,51 @@ public class AiAssistantService {
         }
     }
 
+    public AiInvoiceDraftResponse draftInvoice(AiInvoiceDraftRequest request) {
+        if (!isConfigured()) {
+            return AiInvoiceDraftResponse.unavailable(
+                    "Tranzfa AI is not enabled yet. Set AI_ENABLED=true and OPENAI_API_KEY on the server.");
+        }
+        String rawPrompt = request != null && request.prompt() != null ? request.prompt().trim() : "";
+        String safePrompt = redactSensitiveValues(rawPrompt);
+        if (safePrompt.isBlank()) {
+            return AiInvoiceDraftResponse.unavailable("Describe the product or service to draft an invoice.");
+        }
+        String merchantName = (request.businessName() != null && !request.businessName().isBlank())
+                ? redactSensitiveValues(request.businessName().trim())
+                : "Tranzfa Merchant";
+
+        try {
+            String invoicePrompt = """
+                    Create an itemized Nigerian Naira (NGN) customer invoice draft from this merchant description: "%s".
+                    Merchant name: %s.
+                    Return RAW JSON ONLY (no markdown fences) with exact keys:
+                    {"title": string, "customerName": string, "customerContact": string, "dueDays": integer, "notes": string, "items": [{"description": string, "quantity": integer, "unitPrice": number}]}.
+                    Keep descriptions clean and concise.
+                    """.formatted(safePrompt.replace("\"", "'"), merchantName.replace("\"", "'"));
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("model", model);
+            payload.put("instructions", INSTRUCTIONS + "\nRespond with valid JSON only. No markdown fences.");
+            payload.put("input", List.of(Map.of("role", "user", "content", invoicePrompt)));
+            payload.put("store", false);
+            payload.put("max_output_tokens", 420);
+
+            String raw = postToResponsesApi(payload);
+            String text = extractText(objectMapper.readTree(raw));
+            AiInvoiceDraftResponse parsed = parseInvoiceDraftJson(text);
+            return parsed != null
+                    ? parsed
+                    : AiInvoiceDraftResponse.unavailable("Could not structure an AI invoice draft right now.");
+        } catch (RestClientResponseException ex) {
+            log.warn("OpenAI invoice draft failed with HTTP {}", ex.getStatusCode().value());
+            return AiInvoiceDraftResponse.unavailable(mapHttpFailureMessage(ex.getStatusCode().value()));
+        } catch (Exception exception) {
+            log.warn("AI invoice draft failed with {}", exception.getClass().getSimpleName());
+            return AiInvoiceDraftResponse.unavailable("Could not generate an AI invoice draft right now.");
+        }
+    }
+
     public AiChatResponse transcribeAudio(byte[] audioBytes, String filename, String contentType) {
         if (!isConfigured()) {
             return AiChatResponse.unavailable("Tranzfa AI is not enabled yet. Set AI_ENABLED=true and OPENAI_API_KEY on the server.");
@@ -388,8 +441,41 @@ public class AiAssistantService {
         return "Tranzfa AI is temporarily unavailable. Please try again later.";
     }
 
-    private AiInsightResponse parseInsightJson(String rawText) {
+    private AiInvoiceDraftResponse parseInvoiceDraftJson(String rawText) {
         if (rawText == null || rawText.isBlank()) return null;
+        String cleaned = stripCodeFences(rawText);
+        try {
+            JsonNode node = objectMapper.readTree(cleaned);
+            JsonNode itemsNode = node.path("items");
+            if (!itemsNode.isArray() || itemsNode.isEmpty()) {
+                return null;
+            }
+            List<AiInvoiceDraftItem> items = new ArrayList<>();
+            for (JsonNode itemNode : itemsNode) {
+                String desc = cleanReplyText(itemNode.path("description").asText("Service"));
+                if (desc.isBlank()) desc = "Service";
+                int qty = itemNode.path("quantity").asInt(1);
+                if (qty <= 0) qty = 1;
+                double price = itemNode.path("unitPrice").asDouble(10000.0);
+                if (!Double.isFinite(price) || price <= 0) price = 10000.0;
+                items.add(new AiInvoiceDraftItem(desc, qty, price));
+            }
+            if (items.isEmpty()) return null;
+            int dueDays = Math.max(0, node.path("dueDays").asInt(0));
+            return AiInvoiceDraftResponse.success(
+                    cleanReplyText(node.path("title").asText("Invoice")),
+                    cleanReplyText(node.path("customerName").asText("Valued Client")),
+                    cleanReplyText(node.path("customerContact").asText("")),
+                    dueDays,
+                    cleanReplyText(node.path("notes").asText("")),
+                    items
+            );
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private String stripCodeFences(String rawText) {
         String cleaned = rawText.trim();
         if (cleaned.startsWith("```")) {
             int firstNewline = cleaned.indexOf('\n');
@@ -398,6 +484,12 @@ public class AiAssistantService {
                 cleaned = cleaned.substring(firstNewline + 1, lastFence).trim();
             }
         }
+        return cleaned;
+    }
+
+    private AiInsightResponse parseInsightJson(String rawText) {
+        if (rawText == null || rawText.isBlank()) return null;
+        String cleaned = stripCodeFences(rawText);
         try {
             JsonNode node = objectMapper.readTree(cleaned);
             String headline = cleanReplyText(node.path("headline").asText(""));

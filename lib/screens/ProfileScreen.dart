@@ -18,7 +18,7 @@ import 'InvoiceGeneratorScreen.dart';
 import 'KycOverviewScreen.dart';
 import 'LifestyleCollectionsScreen.dart';
 import 'LoginScreen.dart';
-import 'NqrPaymentScreen.dart';
+import 'TranzfaSavingsScreen.dart';
 import 'PersonalDetailsScreen.dart';
 import 'SelfServiceScreens.dart';
 import 'SendMoneyScreen.dart';
@@ -756,10 +756,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                         _gridTile(
                           t,
-                          Iconsax.scan_barcode,
-                          'QR Pay (NQR)',
-                          'Merchant QR payments',
-                          () => _push(const NqrPaymentScreen()),
+                          Iconsax.lock_1,
+                          'Tranzfa Savings',
+                          'Target & SafeLock vaults',
+                          () => _push(const TranzfaSavingsScreen()),
                         ),
                         _gridTile(
                           t,

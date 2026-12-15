@@ -19,7 +19,7 @@ import 'InvoiceGeneratorScreen.dart';
 import 'KycOverviewScreen.dart';
 import 'LifestyleCollectionsScreen.dart';
 import 'NotificationsScreen.dart';
-import 'NqrPaymentScreen.dart';
+import 'TranzfaSavingsScreen.dart';
 import 'PersonalDetailsScreen.dart';
 import 'ProfileScreen.dart';
 import 'SendMoneyScreen.dart';
@@ -715,9 +715,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                     ),
                   ),
-                  onNqrPayTap: () => Navigator.of(context).push(
+                  onSavingsTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => const NqrPaymentScreen(),
+                      builder: (_) => const TranzfaSavingsScreen(),
                     ),
                   ),
                   onCardlessTap: () => Navigator.of(context).push(

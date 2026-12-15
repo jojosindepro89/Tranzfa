@@ -8,7 +8,7 @@ enum TranzfaQuickLogoKind {
   billPayments,
   cardServices,
   airtimeData,
-  nqrPay,
+  savings,
   cardlessCash,
   govTax,
   generateInvoice,
@@ -21,7 +21,7 @@ class TranzfaQuickLinksShowcase extends StatelessWidget {
   final VoidCallback onBillPaymentsTap;
   final VoidCallback onCardServicesTap;
   final VoidCallback onAirtimeTap;
-  final VoidCallback onNqrPayTap;
+  final VoidCallback onSavingsTap;
   final VoidCallback onCardlessTap;
   final VoidCallback onGovTaxTap;
   final VoidCallback onInvoiceTap;
@@ -32,7 +32,7 @@ class TranzfaQuickLinksShowcase extends StatelessWidget {
     required this.onBillPaymentsTap,
     required this.onCardServicesTap,
     required this.onAirtimeTap,
-    required this.onNqrPayTap,
+    required this.onSavingsTap,
     required this.onCardlessTap,
     required this.onGovTaxTap,
     required this.onInvoiceTap,
@@ -108,10 +108,10 @@ class TranzfaQuickLinksShowcase extends StatelessWidget {
             children: [
               Expanded(
                 child: _QuickLogoCard(
-                  key: const Key('dashboardQuickLogoNqrPay'),
-                  kind: TranzfaQuickLogoKind.nqrPay,
-                  title: 'QR Pay',
-                  onTap: onNqrPayTap,
+                  key: const Key('dashboardQuickLogoSavings'),
+                  kind: TranzfaQuickLogoKind.savings,
+                  title: 'Savings',
+                  onTap: onSavingsTap,
                 ),
               ),
               const SizedBox(width: 8),
@@ -367,26 +367,30 @@ class _TranzfaQuickVectorPainter extends CustomPainter {
         );
         break;
 
-      case TranzfaQuickLogoKind.nqrPay:
-        // Precision optical scan corners + geometric matrix
-        final corners = Path()
-          ..moveTo(3.8 * sx, 8.2 * sy)
-          ..lineTo(3.8 * sx, 4.2 * sy)
-          ..lineTo(8.2 * sx, 4.2 * sy)
-          ..moveTo(15.8 * sx, 4.2 * sy)
-          ..lineTo(20.2 * sx, 4.2 * sy)
-          ..lineTo(20.2 * sx, 8.2 * sy)
-          ..moveTo(3.8 * sx, 15.8 * sy)
-          ..lineTo(3.8 * sx, 19.8 * sy)
-          ..lineTo(8.2 * sx, 19.8 * sy)
-          ..moveTo(15.8 * sx, 19.8 * sy)
-          ..lineTo(20.2 * sx, 19.8 * sy)
-          ..lineTo(20.2 * sx, 15.8 * sy);
-        canvas.drawPath(corners, p);
-        canvas.drawRect(Rect.fromLTWH(7.4 * sx, 7.6 * sy, 3.6 * sx, 3.6 * sy), p);
-        canvas.drawRect(Rect.fromLTWH(13.0 * sx, 7.6 * sy, 3.6 * sx, 3.6 * sy), p);
-        canvas.drawRect(Rect.fromLTWH(7.4 * sx, 13.0 * sy, 3.6 * sx, 3.6 * sy), p);
-        canvas.drawCircle(Offset(14.8 * sx, 14.8 * sy), 1.4 * sx, fill);
+      case TranzfaQuickLogoKind.savings:
+        // Precision SafeLock vault & shackle
+        final shackle = Path()
+          ..moveTo(8.2 * sx, 9.8 * sy)
+          ..lineTo(8.2 * sx, 7.2 * sy)
+          ..arcToPoint(
+            Offset(15.8 * sx, 7.2 * sy),
+            radius: Radius.circular(3.8 * sx),
+          )
+          ..lineTo(15.8 * sx, 9.8 * sy);
+        canvas.drawPath(shackle, p);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(5.2 * sx, 9.8 * sy, 13.6 * sx, 10.2 * sy),
+            Radius.circular(2.6 * sx),
+          ),
+          p,
+        );
+        canvas.drawCircle(Offset(12.0 * sx, 14.3 * sy), 1.6 * sx, fill);
+        canvas.drawLine(
+          Offset(12.0 * sx, 15.6 * sy),
+          Offset(12.0 * sx, 17.6 * sy),
+          p,
+        );
         break;
 
       case TranzfaQuickLogoKind.cardlessCash:

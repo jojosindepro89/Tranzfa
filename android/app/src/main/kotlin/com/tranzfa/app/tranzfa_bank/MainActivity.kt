@@ -2,19 +2,25 @@ package com.tranzfa.app.tranzfa_bank
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.Environment
+import android.provider.MediaStore
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.WindowManager
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.security.KeyStore
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
@@ -26,6 +32,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val BIOMETRIC_CHANNEL = "com.tranzfa.app/biometrics"
         private const val VAULT_CHANNEL = "com.tranzfa.app/secure_vault"
+        private const val PDF_CHANNEL = "com.tranzfa.app/pdf"
         private const val VAULT_PREFS = "tranzfa_secure_vault"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val KEY_ALIAS = "tranzfa_device_vault_aes"
@@ -82,6 +89,113 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PDF_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                val bytes = call.argument<ByteArray>("bytes")
+                val rawName = call.argument<String>("fileName") ?: "Tranzfa_Invoice.pdf"
+                val title = call.argument<String>("title") ?: "Tranzfa Invoice PDF"
+                val safeName = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                when (call.method) {
+                    "sharePdf" -> {
+                        if (bytes == null || bytes.isEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        result.success(sharePdfBytes(bytes, safeName, title))
+                    }
+                    "openPdf" -> {
+                        if (bytes == null || bytes.isEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        result.success(openPdfBytes(bytes, safeName, title))
+                    }
+                    "savePdf" -> {
+                        if (bytes == null || bytes.isEmpty()) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        result.success(savePdfToDownloads(bytes, safeName))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun writeCachePdfFile(bytes: ByteArray, safeName: String): File {
+        val dir = File(cacheDir, "pdfs")
+        if (!dir.exists()) dir.mkdirs()
+        val outFile = File(dir, safeName)
+        outFile.writeBytes(bytes)
+        return outFile
+    }
+
+    private fun sharePdfBytes(bytes: ByteArray, safeName: String, title: String): Boolean {
+        return try {
+            val file = writeCachePdfFile(bytes, safeName)
+            val uri = FileProvider.getUriForFile(this, "$packageName.tranzfa.pdfprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, title))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openPdfBytes(bytes: ByteArray, safeName: String, title: String): Boolean {
+        return try {
+            val file = writeCachePdfFile(bytes, safeName)
+            val uri = FileProvider.getUriForFile(this, "$packageName.tranzfa.pdfprovider", file)
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/pdf")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY)
+            }
+            if (viewIntent.resolveActivity(packageManager) != null) {
+                startActivity(Intent.createChooser(viewIntent, title))
+                true
+            } else {
+                sharePdfBytes(bytes, safeName, title)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun savePdfToDownloads(bytes: ByteArray, safeName: String): String? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Tranzfa")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return null
+                contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(bytes)
+                }
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+                "Downloads/Tranzfa/$safeName"
+            } else {
+                val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+                if (!dir.exists()) dir.mkdirs()
+                val outFile = File(dir, safeName)
+                outFile.writeBytes(bytes)
+                outFile.absolutePath
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun getOrCreateVaultKey(): SecretKey? {
