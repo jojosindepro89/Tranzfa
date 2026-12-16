@@ -8,6 +8,7 @@ import io.tranzfa.core.common.util.SecurityUtil;
 import io.tranzfa.core.global.dto.FxConvertRequest;
 import io.tranzfa.core.global.dto.FxQuoteRequest;
 import io.tranzfa.core.global.dto.GlobalCardSpendRequest;
+import io.tranzfa.core.global.dto.GlobalOfframpRequest;
 import io.tranzfa.core.global.dto.GlobalTransferRequest;
 import io.tranzfa.core.global.dto.GlobalWithdrawRequest;
 import io.tranzfa.core.global.service.GlobalFinanceService;
@@ -88,6 +89,13 @@ public class GlobalFinanceController {
     public ResponseEntity<Map<String, Object>> withdraw(@Valid @RequestBody GlobalWithdrawRequest request) {
         Customer customer = securityUtil.getAuthenticatedCustomer();
         return ResponseEntity.ok(globalFinanceService.executeWithdrawal(customer, request));
+    }
+
+    @PostMapping("/offramp")
+    @Operation(summary = "Instant 1-tap cash out from USD/EUR/GBP/USDC/USDT into NGN wallet or Nigerian bank")
+    public ResponseEntity<Map<String, Object>> offramp(@Valid @RequestBody GlobalOfframpRequest request) {
+        Customer customer = securityUtil.getAuthenticatedCustomer();
+        return ResponseEntity.ok(globalFinanceService.executeNairaOfframp(customer, request));
     }
 
     @PostMapping("/cards/spend")

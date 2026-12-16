@@ -372,26 +372,33 @@ class _StackedCardFace extends StatelessWidget {
                       size: 18,
                     ),
                     const Spacer(),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.25),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.14),
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
                         ),
-                      ),
-                      child: Text(
-                        card.isVirtual ? 'VIRTUAL' : 'PHYSICAL',
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          color: palette.headerTextColor.withValues(alpha: 0.88),
-                          fontSize: 9,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.9,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.25),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.14),
+                          ),
+                        ),
+                        child: Text(
+                          card.fundingCurrency != 'NGN'
+                              ? '${card.fundingCurrency} • 2% BACK'
+                              : (card.isVirtual ? 'VIRTUAL' : 'PHYSICAL'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            color:
+                                palette.headerTextColor.withValues(alpha: 0.88),
+                            fontSize: 9,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.7,
+                          ),
                         ),
                       ),
                     ),

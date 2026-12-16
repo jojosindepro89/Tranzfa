@@ -589,11 +589,14 @@ class ApiService {
     return false;
   }
 
+  static String get _effectiveServiceBaseUrl =>
+      baseUrl.trim().isNotEmpty ? baseUrl.trim() : authBaseUrl.trim();
+
   static bool get _hasValidLegacyServiceEndpoint =>
       _jwtToken != null &&
       _jwtToken!.isNotEmpty &&
-      baseUrl.trim().isNotEmpty &&
-      SecurityService.isAllowedEndpointUri(baseUrl);
+      _effectiveServiceBaseUrl.isNotEmpty &&
+      SecurityService.isAllowedEndpointUri(_effectiveServiceBaseUrl);
 
   // ------------------------------------------------------------------
   // 6. CARD ISSUING API (POST /api/v1/cards/issue)
@@ -635,7 +638,7 @@ class ApiService {
     if (!_hasValidLegacyServiceEndpoint) return {};
     try {
       final response = await http.get(
-        Uri.parse('$baseUrl/api/global/dashboard'),
+        Uri.parse('$_effectiveServiceBaseUrl/api/global/dashboard'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 6));
       if (response.statusCode == 200) {
@@ -651,7 +654,7 @@ class ApiService {
     if (!_hasValidLegacyServiceEndpoint) return {};
     try {
       final response = await http.get(
-        Uri.parse('$baseUrl/api/global/account'),
+        Uri.parse('$_effectiveServiceBaseUrl/api/global/account'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 6));
       if (response.statusCode == 200) {
@@ -667,7 +670,7 @@ class ApiService {
     if (!_hasValidLegacyServiceEndpoint) return {};
     try {
       final response = await http.get(
-        Uri.parse('$baseUrl/api/global/assets'),
+        Uri.parse('$_effectiveServiceBaseUrl/api/global/assets'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 6));
       if (response.statusCode == 200) {
@@ -689,7 +692,7 @@ class ApiService {
     }
     try {
       final response = await http.post(
-        Uri.parse('$baseUrl/api/global/quote'),
+        Uri.parse('$_effectiveServiceBaseUrl/api/global/quote'),
         headers: _getHeaders(),
         body: jsonEncode({
           'sourceCurrency': sourceCurrency,
@@ -712,7 +715,7 @@ class ApiService {
     }
     try {
       final response = await http.post(
-        Uri.parse('$baseUrl/api/global/convert'),
+        Uri.parse('$_effectiveServiceBaseUrl/api/global/convert'),
         headers: _getHeaders(),
         body: jsonEncode({'quoteId': quoteId, 'pin': pin}),
       ).timeout(const Duration(seconds: 6));
@@ -736,7 +739,7 @@ class ApiService {
     }
     try {
       final response = await http.post(
-        Uri.parse('$baseUrl/api/global/transfer'),
+        Uri.parse('$_effectiveServiceBaseUrl/api/global/transfer'),
         headers: _getHeaders(),
         body: jsonEncode({
           'recipientType': recipientType,
@@ -763,7 +766,7 @@ class ApiService {
     }
     try {
       final response = await http.post(
-        Uri.parse('$baseUrl/api/global/deposit/address'),
+        Uri.parse('$_effectiveServiceBaseUrl/api/global/deposit/address'),
         headers: _getHeaders(),
         body: jsonEncode({'asset': asset, 'network': network}),
       ).timeout(const Duration(seconds: 6));
@@ -784,7 +787,7 @@ class ApiService {
     }
     try {
       final response = await http.post(
-        Uri.parse('$baseUrl/api/global/withdraw'),
+        Uri.parse('$_effectiveServiceBaseUrl/api/global/withdraw'),
         headers: _getHeaders(),
         body: jsonEncode({
           'asset': asset,
@@ -799,25 +802,65 @@ class ApiService {
     }
   }
 
+  static Future<Map<String, dynamic>> executeGlobalOfframp({
+    required String sourceAsset,
+    required double amount,
+    required String pin,
+    String settlementTarget = 'WALLET',
+    String? destinationBankCode,
+    String? destinationBankName,
+    String? destinationAccountNumber,
+    String? destinationAccountName,
+  }) async {
+    if (!_hasValidLegacyServiceEndpoint || !SecurityService.isValidPinFormat(pin)) {
+      return {'success': false, 'message': 'Authenticated session and valid PIN are required.'};
+    }
+    try {
+      final response = await http.post(
+        Uri.parse('$_effectiveServiceBaseUrl/api/v1/global/offramp'),
+        headers: _getHeaders(),
+        body: jsonEncode({
+          'sourceAsset': sourceAsset,
+          'amount': amount,
+          'pin': pin.trim(),
+          'settlementTarget': settlementTarget,
+          if (destinationBankCode != null) 'destinationBankCode': destinationBankCode,
+          if (destinationBankName != null) 'destinationBankName': destinationBankName,
+          if (destinationAccountNumber != null) 'destinationAccountNumber': destinationAccountNumber,
+          if (destinationAccountName != null) 'destinationAccountName': destinationAccountName,
+        }),
+      ).timeout(const Duration(seconds: 10));
+      final decoded = _tryDecodeObject(response.body);
+      if (decoded != null) return decoded;
+      return {'success': false, 'message': 'Unable to complete Naira cash-out (HTTP ${response.statusCode}).'};
+    } catch (_) {
+      return {'success': false, 'message': 'Unable to complete Naira cash-out right now.'};
+    }
+  }
+
   static Future<Map<String, dynamic>> executeCardSpendAuthorization({
     required String merchantName,
     required double amount,
     String fundingAsset = 'USDC',
+    String? pin,
   }) async {
     if (!_hasValidLegacyServiceEndpoint) {
       return {'success': false, 'message': 'Authenticated server session is required.'};
     }
     try {
       final response = await http.post(
-        Uri.parse('$baseUrl/api/global/cards/spend'),
+        Uri.parse('$_effectiveServiceBaseUrl/api/global/cards/spend'),
         headers: _getHeaders(),
         body: jsonEncode({
           'merchantName': merchantName,
           'amount': amount,
           'fundingAsset': fundingAsset,
+          if (pin != null && pin.trim().isNotEmpty) 'pin': pin.trim(),
         }),
       ).timeout(const Duration(seconds: 6));
-      return jsonDecode(response.body);
+      final decoded = _tryDecodeObject(response.body);
+      if (decoded != null) return decoded;
+      return {'success': false, 'message': 'Global card authorization failed (HTTP ${response.statusCode}).'};
     } catch (_) {
       return {'success': false, 'message': 'Unable to complete request. Check connection and retry.'};
     }

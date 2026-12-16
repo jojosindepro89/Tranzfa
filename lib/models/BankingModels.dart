@@ -79,6 +79,7 @@ class TranzfaCard {
   final String cvv;
   final String cardType;
   final String brand; // VERVE, MASTERCARD, VISA
+  String fundingCurrency; // NGN, USD, USDC, USDT
   final bool isVirtual;
   final bool isGoldTier;
   bool isFrozen;
@@ -93,6 +94,8 @@ class TranzfaCard {
   double posLimit;
   double webLimit;
   double currentSpent;
+  double cashbackBalanceUsd;
+  int rewardPoints;
 
   TranzfaCard({
     required this.id,
@@ -102,6 +105,7 @@ class TranzfaCard {
     required this.cvv,
     required this.cardType,
     this.brand = 'VERVE',
+    this.fundingCurrency = 'NGN',
     this.isVirtual = false,
     this.isGoldTier = false,
     this.isFrozen = false,
@@ -116,6 +120,8 @@ class TranzfaCard {
     this.posLimit = 500000,
     this.webLimit = 300000,
     required this.currentSpent,
+    this.cashbackBalanceUsd = 0.0,
+    this.rewardPoints = 0,
   });
 }
 

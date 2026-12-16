@@ -647,6 +647,13 @@ class BankingService extends ChangeNotifier {
       warningMessage: 'Only send supported SPL tokens on Solana.',
     ),
     SupportedBlockchainNetwork(
+      networkId: 'tron',
+      name: 'Tron (TRC-20)',
+      isEnabled: true,
+      feeUsd: 0.50,
+      warningMessage: 'Most widely used African USDT rail. Verify T-address first.',
+    ),
+    SupportedBlockchainNetwork(
       networkId: 'base',
       name: 'Base Layer 2',
       isEnabled: true,
@@ -907,6 +914,226 @@ class BankingService extends ChangeNotifier {
     return {'success': true, 'reference': ref};
   }
 
+  double _globalCashbackUsd = 0.0;
+  int _globalRewardPoints = 0;
+
+  double get globalCashbackUsd => _globalCashbackUsd;
+  int get globalRewardPoints => _globalRewardPoints;
+
+  Future<Map<String, dynamic>> executeNairaOfframp({
+    required String sourceAsset,
+    required double amount,
+    required String pin,
+    String settlementTarget = 'WALLET',
+    String? destinationBankCode,
+    String? destinationBankName,
+    String? destinationAccountNumber,
+    String? destinationAccountName,
+  }) async {
+    if (!amount.isFinite || amount < 1.0) {
+      return {'success': false, 'message': 'Minimum cash-out amount is \$1.00.'};
+    }
+    if (!SecurityService.isValidPinFormat(pin)) {
+      return {'success': false, 'message': 'Enter a valid 4-digit PIN.'};
+    }
+    final cleanTarget = settlementTarget.trim().toUpperCase();
+    if (cleanTarget == 'BANK') {
+      if (destinationAccountNumber == null ||
+          !RegExp(r'^\d{10}$').hasMatch(destinationAccountNumber.trim())) {
+        return {'success': false, 'message': 'Enter a valid 10-digit Nigerian account number.'};
+      }
+      if (destinationBankName == null || destinationBankName.trim().isEmpty) {
+        return {'success': false, 'message': 'Select a destination Nigerian bank.'};
+      }
+    }
+
+    final liveEndpoint = ApiService.baseUrl.trim().isNotEmpty ||
+        ApiService.authBaseUrl.trim().isNotEmpty;
+    if (!_isDemoSession && liveEndpoint) {
+      final res = await ApiService.executeGlobalOfframp(
+        sourceAsset: sourceAsset,
+        amount: amount,
+        pin: pin,
+        settlementTarget: cleanTarget,
+        destinationBankCode: destinationBankCode,
+        destinationBankName: destinationBankName,
+        destinationAccountNumber: destinationAccountNumber,
+        destinationAccountName: destinationAccountName,
+      );
+      if (res['success'] == true) {
+        final ngnCredit = (res['destinationAmount'] as num?)?.toDouble() ?? 0.0;
+        if (cleanTarget == 'WALLET' && ngnCredit > 0 && _accounts.isNotEmpty) {
+          _accounts.first.balance += ngnCredit;
+        }
+        await refreshGlobalDashboard();
+        notifyListeners();
+      }
+      return res;
+    }
+
+    if (!_isDemoSession) {
+      return {'success': false, 'message': 'Global off-ramp requires live session or demo login.'};
+    }
+    if (!verifyTransactionPin(pin)) {
+      return {
+        'success': false,
+        'message': pinRateLimiter.isLocked
+            ? 'PIN temporarily locked. Wait ${pinRateLimiter.remainingCooldown().inSeconds}s.'
+            : 'Incorrect transaction PIN.',
+      };
+    }
+
+    final srcIdx = _accounts.indexWhere((a) => a.code == sourceAsset.toUpperCase());
+    if (srcIdx < 0 || _accounts[srcIdx].balance < amount) {
+      return {'success': false, 'message': 'Insufficient $sourceAsset balance.'};
+    }
+
+    final rate = getExchangeRate(sourceAsset.toUpperCase(), 'NGN');
+    final netNgn = double.parse((amount * rate * 0.9975).toStringAsFixed(2));
+    final ref = 'OFR-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
+    _accounts[srcIdx].balance -= amount;
+    if (cleanTarget == 'WALLET' && _accounts.isNotEmpty) {
+      _accounts.first.balance += netNgn;
+    }
+
+    final destLabel = cleanTarget == 'WALLET'
+        ? 'Tranzfa Naira Wallet'
+        : '${destinationBankName ?? 'Nigerian Bank'} • ${destinationAccountNumber ?? ''}';
+
+    _transactions.insert(
+      0,
+      TransactionItem(
+        id: ref,
+        recipientName: cleanTarget == 'WALLET'
+            ? 'Cash Out ($sourceAsset → NGN Wallet)'
+            : (destinationAccountName?.trim().isNotEmpty == true
+                ? destinationAccountName!.trim()
+                : destinationBankName ?? 'Nigerian Bank Payout'),
+        recipientTagOrIban: destLabel,
+        amount: netNgn,
+        currencyCode: 'NGN',
+        currencySymbol: '₦',
+        timestamp: DateTime.now(),
+        isIncome: cleanTarget == 'WALLET',
+        rail: RailType.interbankNip,
+        status: TransactionStatus.completed,
+        speedMetric: 'Instant Off-Ramp',
+        category: 'Global Cash-Out',
+        accountId: _accounts.isNotEmpty ? _accounts.first.id : 'accNgnSavings',
+      ),
+    );
+    notifyListeners();
+    return {
+      'success': true,
+      'reference': ref,
+      'sourceAsset': sourceAsset.toUpperCase(),
+      'sourceAmount': amount,
+      'destinationCurrency': 'NGN',
+      'destinationAmount': netNgn,
+      'exchangeRate': rate,
+      'settlementTarget': cleanTarget,
+      'recipientBank': destinationBankName ?? 'Tranzfa Naira Wallet',
+      'recipientAccount': destinationAccountNumber ?? _accounts.first.accountNumber,
+    };
+  }
+
+  Future<Map<String, dynamic>> authorizeGlobalCardSpend({
+    required String merchantName,
+    required double amountUsd,
+    String fundingAsset = 'USDC',
+    String cardId = 'cardVisaIntl',
+    String? pin,
+  }) async {
+    final cleanMerchant = SecurityService.sanitizeTextInput(merchantName, maxLength: 60);
+    if (cleanMerchant.isEmpty || !amountUsd.isFinite || amountUsd <= 0) {
+      return {'success': false, 'message': 'Enter merchant name and valid USD amount.'};
+    }
+
+    final liveEndpoint = ApiService.baseUrl.trim().isNotEmpty ||
+        ApiService.authBaseUrl.trim().isNotEmpty;
+    final cleanAsset = fundingAsset.trim().toUpperCase();
+
+    if (!_isDemoSession && liveEndpoint) {
+      final res = await ApiService.executeCardSpendAuthorization(
+        merchantName: cleanMerchant,
+        amount: amountUsd,
+        fundingAsset: cleanAsset,
+        pin: pin,
+      );
+      if (res['success'] == true) {
+        final cashback = (res['cashbackEarned'] as num?)?.toDouble() ?? (amountUsd * 0.02);
+        final pts = (res['rewardPoints'] as num?)?.toInt() ?? (amountUsd * 10).round();
+        _globalCashbackUsd = double.parse((_globalCashbackUsd + cashback).toStringAsFixed(2));
+        _globalRewardPoints += pts;
+        final cIdx = _cards.indexWhere((c) => c.id == cardId);
+        if (cIdx >= 0) {
+          _cards[cIdx].currentSpent += amountUsd;
+          _cards[cIdx].cashbackBalanceUsd += cashback;
+          _cards[cIdx].rewardPoints += pts;
+        }
+        await refreshGlobalDashboard();
+        notifyListeners();
+      }
+      return res;
+    }
+
+    if (!_isDemoSession) {
+      return {'success': false, 'message': 'Global card spend requires live or demo session.'};
+    }
+    if (pin != null && pin.isNotEmpty && !verifyTransactionPin(pin)) {
+      return {'success': false, 'message': 'Incorrect transaction PIN.'};
+    }
+
+    final srcIdx = _accounts.indexWhere((a) => a.code == cleanAsset);
+    if (srcIdx < 0 || _accounts[srcIdx].balance < amountUsd) {
+      return {'success': false, 'message': 'Insufficient $cleanAsset balance.'};
+    }
+
+    _accounts[srcIdx].balance -= amountUsd;
+    final cashback = double.parse((amountUsd * 0.02).toStringAsFixed(2));
+    final pts = (amountUsd * 10).round().clamp(1, 1000000);
+    _globalCashbackUsd = double.parse((_globalCashbackUsd + cashback).toStringAsFixed(2));
+    _globalRewardPoints += pts;
+
+    final cIdx = _cards.indexWhere((c) => c.id == cardId);
+    if (cIdx >= 0) {
+      _cards[cIdx].currentSpent += amountUsd;
+      _cards[cIdx].cashbackBalanceUsd += cashback;
+      _cards[cIdx].rewardPoints += pts;
+    }
+
+    final ref = 'CRD-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
+    _transactions.insert(
+      0,
+      TransactionItem(
+        id: ref,
+        recipientName: cleanMerchant,
+        recipientTagOrIban: 'Global Visa • Funded by $cleanAsset',
+        amount: amountUsd,
+        currencyCode: cleanAsset,
+        currencySymbol: '\$',
+        timestamp: DateTime.now(),
+        isIncome: false,
+        rail: RailType.international,
+        status: TransactionStatus.completed,
+        speedMetric: '+2% Cashback',
+        category: 'Global Card',
+        accountId: _accounts[srcIdx].id,
+      ),
+    );
+    notifyListeners();
+    return {
+      'success': true,
+      'reference': ref,
+      'merchantName': cleanMerchant,
+      'fundingAsset': cleanAsset,
+      'amount': amountUsd,
+      'cashbackEarned': cashback,
+      'rewardPoints': pts,
+      'remainingBalance': _accounts[srcIdx].balance,
+    };
+  }
+
   Future<Map<String, dynamic>> executeStablecoinWithdrawal({
     required String asset,
     required String network,
@@ -1013,6 +1240,13 @@ class BankingService extends ChangeNotifier {
       _cards[index].isActivated = true;
       notifyListeners();
     }
+  }
+
+  void updateCardFundingCurrency(String cardId, String currency) {
+    final index = _cards.indexWhere((c) => c.id == cardId);
+    if (index == -1) return;
+    _cards[index].fundingCurrency = currency.trim().toUpperCase();
+    notifyListeners();
   }
 
   void updateCardControls({
@@ -1804,6 +2038,10 @@ class BankingService extends ChangeNotifier {
       _setAccountBalanceByCode('GBP', 260.0);
       _setAccountBalanceByCode('USDC', 1250.0);
       _setAccountBalanceByCode('USDT', 500.0);
+      if (_globalCashbackUsd == 0.0) {
+        _globalCashbackUsd = 14.50;
+        _globalRewardPoints = 1450;
+      }
       if (_globalBankDetails.usdAccountNumber.isEmpty) {
         _globalBankDetails = GlobalBankDetails(
           usdAccountNumber: '8392019485',
@@ -1865,15 +2103,18 @@ class BankingService extends ChangeNotifier {
           cvv: '604',
           cardType: 'VIRTUAL GLOBAL',
           brand: 'VISA',
+          fundingCurrency: 'USDC',
           isVirtual: true,
           isGoldTier: false,
-          monthlyLimit: 2500000,
-          dailyLimit: 750000,
+          monthlyLimit: 2500,
+          dailyLimit: 1000,
           atmLimit: 0,
           atmEnabled: false,
-          webLimit: 750000,
+          webLimit: 750,
           internationalEnabled: true,
-          currentSpent: 64200,
+          currentSpent: 120,
+          cashbackBalanceUsd: 14.50,
+          rewardPoints: 1450,
         ),
       ]);
     }

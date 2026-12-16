@@ -20,6 +20,7 @@ import io.tranzfa.core.config.GlobalProperties;
 import io.tranzfa.core.global.dto.FxConvertRequest;
 import io.tranzfa.core.global.dto.FxQuoteRequest;
 import io.tranzfa.core.global.dto.GlobalCardSpendRequest;
+import io.tranzfa.core.global.dto.GlobalOfframpRequest;
 import io.tranzfa.core.global.dto.GlobalTransferRequest;
 import io.tranzfa.core.global.dto.GlobalWithdrawRequest;
 import io.tranzfa.core.global.model.entity.CryptoDepositAddress;
@@ -62,12 +63,13 @@ import java.util.Set;
 public class GlobalFinanceService {
 
     private static final Set<String> SUPPORTED_CURRENCIES = Set.of(
-            "NGN", "USD", "EUR", "GBP", "USDC", "USDT");
+            "NGN", "USD", "EUR", "GBP", "USDC", "USDT", "USDE");
 
     private static final Map<String, BigDecimal> DEFAULT_USD_PER_UNIT = Map.of(
             "USD", BigDecimal.ONE,
             "USDC", BigDecimal.ONE,
             "USDT", BigDecimal.ONE,
+            "USDE", BigDecimal.ONE,
             "EUR", new BigDecimal("1.08000000"),
             "GBP", new BigDecimal("1.27000000"),
             "NGN", new BigDecimal("0.00067000")
@@ -166,8 +168,8 @@ public class GlobalFinanceService {
 
         return Map.of(
                 "success", true,
-                "currencies", List.of("NGN", "USD", "EUR", "GBP", "USDC", "USDT"),
-                "networks", List.of("solana", "base", "ethereum", "tron"),
+                "currencies", List.of("NGN", "USD", "EUR", "GBP", "USDC", "USDT", "USDE"),
+                "networks", List.of("solana", "tron", "base", "polygon", "ethereum"),
                 "rates", rates
         );
     }
@@ -542,7 +544,164 @@ public class GlobalFinanceService {
     }
 
     @Transactional
+    public Map<String, Object> executeNairaOfframp(Customer customer, GlobalOfframpRequest request) {
+        enforcePin(customer, request.getPin());
+
+        String sourceAsset = normalizeCurrency(request.getSourceAsset());
+        if ("NGN".equals(sourceAsset)) {
+            throw new ValidationException("Select a USD, EUR, GBP, or stablecoin wallet to cash out to Naira.");
+        }
+
+        String settlementTarget = StringUtils.defaultIfBlank(request.getSettlementTarget(), "WALLET")
+                .trim()
+                .toUpperCase();
+        if (!"WALLET".equals(settlementTarget) && !"BANK".equals(settlementTarget)) {
+            throw new ValidationException("Unsupported cash-out settlement target: " + settlementTarget);
+        }
+
+        String destBankName = StringUtils.defaultIfBlank(request.getDestinationBankName(), "Tranzfa Naira Wallet").trim();
+        String destBankCode = StringUtils.defaultIfBlank(request.getDestinationBankCode(), "090286").trim();
+        String destAccount = StringUtils.defaultString(request.getDestinationAccountNumber()).trim();
+        String destAccountName = StringUtils.defaultIfBlank(request.getDestinationAccountName(), customer.getFullName()).trim();
+
+        if ("BANK".equals(settlementTarget)) {
+            if (!destAccount.matches("\\d{10}")) {
+                throw new ValidationException("Enter a valid 10-digit Nigerian destination account number.");
+            }
+            if (StringUtils.isBlank(request.getDestinationBankName())) {
+                throw new ValidationException("Select a destination Nigerian bank.");
+            }
+        }
+
+        Account srcAcc = accountRepository.findFirstByCustomerIdAndCurrencyOrderByIdAsc(customer.getId(), sourceAsset)
+                .flatMap(a -> accountRepository.findByIdWithLock(a.getId()))
+                .orElseThrow(() -> new ResourceNotFoundException("No active " + sourceAsset + " wallet found."));
+
+        if (srcAcc.getStatus() != AccountStatus.ACTIVE) {
+            throw new ValidationException(sourceAsset + " wallet is not active.");
+        }
+
+        BigDecimal sourceAmount = BigDecimal.valueOf(request.getAmount()).setScale(2, RoundingMode.HALF_UP);
+        long srcMinor = toMinor(sourceAmount);
+        if (srcAcc.getAvailableBalance() < srcMinor) {
+            throw new InsufficientBalanceException("Insufficient " + sourceAsset + " balance for cash-out.");
+        }
+
+        BigDecimal rate = resolveRate(sourceAsset, "NGN");
+        BigDecimal spreadFraction = new BigDecimal("0.0025");
+        BigDecimal netFactor = BigDecimal.ONE.subtract(spreadFraction);
+        BigDecimal ngnAmount = sourceAmount.multiply(rate).multiply(netFactor).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal feeUsdEq = sourceAmount.multiply(spreadFraction).setScale(2, RoundingMode.HALF_UP);
+        long ngnMinor = toMinor(ngnAmount);
+
+        long srcBefore = srcAcc.getAvailableBalance();
+        srcAcc.setAvailableBalance(srcBefore - srcMinor);
+        srcAcc.setLedgerBalance(Math.max(0L, srcAcc.getLedgerBalance() - srcMinor));
+        accountRepository.save(srcAcc);
+
+        Account ngnTargetAcc = accountRepository
+                .findFirstByCustomerIdAndCurrencyOrderByIdAsc(customer.getId(), "NGN")
+                .orElseGet(() -> getOrCreateCurrencyAccount(customer, "NGN"));
+
+        String recipientDisplayAccount = "WALLET".equals(settlementTarget)
+                ? ngnTargetAcc.getAccountNumber()
+                : destAccount;
+
+        String reference = "OFR-" + CodeGenerationUtil.generateNumericString(10);
+        BankTransaction tx = bankTransactionRepository.save(BankTransaction.builder()
+                .reference(reference)
+                .idempotencyKey(reference)
+                .customer(customer)
+                .account(srcAcc)
+                .amount(srcMinor)
+                .fee(toMinor(feeUsdEq))
+                .currency(sourceAsset)
+                .type("DEBIT")
+                .category("GLOBAL_OFFRAMP")
+                .title("WALLET".equals(settlementTarget)
+                        ? sourceAsset + " Cash Out to Naira Wallet"
+                        : sourceAsset + " Cash Out to " + destBankName)
+                .narration("Converted " + sourceAmount.toPlainString() + " " + sourceAsset
+                        + " to ₦" + ngnAmount.toPlainString() + " (" + settlementTarget + ")")
+                .status("COMPLETED")
+                .recipientName(destAccountName)
+                .recipientAccount(recipientDisplayAccount)
+                .recipientBankCode("WALLET".equals(settlementTarget) ? "NGN_WALLET" : destBankCode)
+                .recipientBankName(destBankName)
+                .build());
+
+        ledgerEntryRepository.save(LedgerEntry.builder()
+                .transaction(tx)
+                .account(srcAcc)
+                .entryType("DEBIT")
+                .amount(srcMinor)
+                .balanceBefore(srcBefore)
+                .balanceAfter(srcAcc.getAvailableBalance())
+                .build());
+
+        if ("WALLET".equals(settlementTarget)) {
+            Account lockedNgn = accountRepository.findByIdWithLock(ngnTargetAcc.getId()).orElse(ngnTargetAcc);
+            long ngnBefore = lockedNgn.getAvailableBalance();
+            lockedNgn.setAvailableBalance(ngnBefore + ngnMinor);
+            lockedNgn.setLedgerBalance(lockedNgn.getLedgerBalance() + ngnMinor);
+            accountRepository.save(lockedNgn);
+
+            ledgerEntryRepository.save(LedgerEntry.builder()
+                    .transaction(tx)
+                    .account(lockedNgn)
+                    .entryType("CREDIT")
+                    .amount(ngnMinor)
+                    .balanceBefore(ngnBefore)
+                    .balanceAfter(lockedNgn.getAvailableBalance())
+                    .build());
+        }
+
+        fxSwapRepository.save(FxSwap.builder()
+                .transaction(tx)
+                .customer(customer)
+                .reference(reference)
+                .fromAsset(sourceAsset)
+                .toAsset("NGN")
+                .fromAmount(sourceAmount)
+                .toAmount(ngnAmount)
+                .executionRate(rate)
+                .fee(feeUsdEq)
+                .status("SUCCESSFUL")
+                .build());
+
+        String summaryMsg = "WALLET".equals(settlementTarget)
+                ? "Credited ₦" + ngnAmount.toPlainString() + " to your Tranzfa Naira wallet."
+                : "Dispatched ₦" + ngnAmount.toPlainString() + " to " + destBankName + " (" + destAccount + ").";
+
+        customerNotificationService.publish(customer.getIdentity(),
+                sourceAsset + " Cash-Out Completed",
+                summaryMsg,
+                "transaction");
+        auditService.record(customer.getIdentity().getId(), "GLOBAL_NAIRA_OFFRAMP",
+                "GLOBAL_OFFRAMP", reference, sourceAsset + "->NGN/" + settlementTarget);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", true);
+        result.put("reference", reference);
+        result.put("sourceAsset", sourceAsset);
+        result.put("sourceAmount", sourceAmount.doubleValue());
+        result.put("destinationCurrency", "NGN");
+        result.put("destinationAmount", ngnAmount.doubleValue());
+        result.put("exchangeRate", rate.doubleValue());
+        result.put("fee", feeUsdEq.doubleValue());
+        result.put("settlementTarget", settlementTarget);
+        result.put("recipientBank", destBankName);
+        result.put("recipientAccount", recipientDisplayAccount);
+        result.put("status", "COMPLETED");
+        result.put("message", summaryMsg);
+        return result;
+    }
+
+    @Transactional
     public Map<String, Object> authorizeCardSpend(Customer customer, GlobalCardSpendRequest request) {
+        if (StringUtils.isNotBlank(request.getPin())) {
+            enforcePin(customer, request.getPin());
+        }
         String asset = normalizeCurrency(StringUtils.defaultIfBlank(request.getFundingAsset(), "USDC"));
         Account acc = accountRepository.findFirstByCustomerIdAndCurrencyOrderByIdAsc(customer.getId(), asset)
                 .flatMap(a -> accountRepository.findByIdWithLock(a.getId()))
@@ -559,6 +718,9 @@ public class GlobalFinanceService {
         acc.setLedgerBalance(Math.max(0L, acc.getLedgerBalance() - amountMinor));
         accountRepository.save(acc);
 
+        double cashbackUsd = round2(request.getAmount() * 0.02);
+        long rewardPoints = Math.max(1L, Math.round(request.getAmount() * 10.0));
+
         String reference = "CRD-" + CodeGenerationUtil.generateNumericString(10);
         BankTransaction tx = bankTransactionRepository.save(BankTransaction.builder()
                 .reference(reference)
@@ -571,7 +733,7 @@ public class GlobalFinanceService {
                 .type("DEBIT")
                 .category("GLOBAL_CARD_SPEND")
                 .title(request.getMerchantName().trim())
-                .narration("Global card authorization funded by " + asset)
+                .narration("Global Visa spend funded by " + asset + " (2% cashback earned)")
                 .status("COMPLETED")
                 .recipientName(request.getMerchantName().trim())
                 .build());
@@ -588,13 +750,18 @@ public class GlobalFinanceService {
         auditService.record(customer.getIdentity().getId(), "GLOBAL_CARD_SPEND",
                 "TRANSACTION", reference, asset + " " + request.getAmount());
 
-        return Map.of(
-                "success", true,
-                "reference", reference,
-                "merchantName", request.getMerchantName().trim(),
-                "fundingAsset", asset,
-                "status", "AUTHORIZED"
-        );
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", true);
+        result.put("reference", reference);
+        result.put("merchantName", request.getMerchantName().trim());
+        result.put("fundingAsset", asset);
+        result.put("amount", round2(request.getAmount()));
+        result.put("cashbackEarned", cashbackUsd);
+        result.put("cashbackAsset", "USD");
+        result.put("rewardPoints", rewardPoints);
+        result.put("remainingBalance", toMajor(acc));
+        result.put("status", "AUTHORIZED");
+        return result;
     }
 
     private void enforcePin(Customer customer, String rawPin) {

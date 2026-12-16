@@ -10,9 +10,17 @@ import '../theme/AppTheme.dart';
 import '../widgets/TranzfaCardStack.dart';
 import '../widgets/TranzfaUi.dart';
 import 'DashboardScreen.dart';
+import 'TransactionReceiptScreen.dart';
 
 class CardsScreen extends StatefulWidget {
-  const CardsScreen({super.key});
+  final int initialFilterIndex;
+  final int initialSelectedIndex;
+
+  const CardsScreen({
+    super.key,
+    this.initialFilterIndex = 0,
+    this.initialSelectedIndex = 0,
+  });
 
   @override
   State<CardsScreen> createState() => _CardsScreenState();
@@ -22,11 +30,14 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
   int _filterIndex = 0; // 0: All Deck (3), 1: Physical, 2: Virtual
   int _selectedCardIndex = 0;
   bool _showDetails = false;
+  String _previewFundingCurrency = 'USDC';
   Timer? _autoMaskTimer;
 
   @override
   void initState() {
     super.initState();
+    _filterIndex = widget.initialFilterIndex;
+    _selectedCardIndex = widget.initialSelectedIndex;
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -73,21 +84,29 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
   bool _contactlessEnabled = true;
   bool _twoFAEnabled = false;
 
-  String _formatCompactAmount(double v) {
+  bool _isDollarCard(TranzfaCard card) =>
+      card.fundingCurrency.toUpperCase() != 'NGN';
+
+  String _formatCompactAmount(double v, {String currency = 'NGN'}) {
+    final sym = currency.toUpperCase() == 'NGN' ? '₦' : '\$';
     if (v >= 1000000) {
       final m = v / 1000000;
-      return '₦${m == m.roundToDouble() ? m.toStringAsFixed(0) : m.toStringAsFixed(1)}M';
+      return '$sym${m == m.roundToDouble() ? m.toStringAsFixed(0) : m.toStringAsFixed(1)}M';
     }
-    if (v >= 1000) return '₦${(v / 1000).toStringAsFixed(0)}K';
-    return '₦${v.toStringAsFixed(0)}';
+    if (v >= 1000) {
+      final k = v / 1000;
+      return '$sym${k == k.roundToDouble() ? k.toStringAsFixed(0) : k.toStringAsFixed(1)}K';
+    }
+    return '$sym${v.toStringAsFixed(0)}';
   }
 
-  String _formatWholeNaira(double v) {
+  String _formatWholeCurrency(double v, {String currency = 'NGN'}) {
+    final sym = currency.toUpperCase() == 'NGN' ? '₦' : '\$';
     final s = v.toStringAsFixed(0).replaceAllMapped(
       RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
       (m) => '${m[1]},',
     );
-    return '₦$s';
+    return '$sym$s';
   }
 
   List<TranzfaCard> _resolveDeckCards(BankingService bankService) {
@@ -152,14 +171,17 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
         cvv: '604',
         cardType: 'VIRTUAL GLOBAL',
         brand: 'VISA',
+        fundingCurrency: _previewFundingCurrency,
         isVirtual: true,
-        monthlyLimit: 2500000,
-        dailyLimit: 750000,
+        monthlyLimit: 2500,
+        dailyLimit: 1000,
         atmLimit: 0,
         atmEnabled: false,
-        webLimit: 750000,
+        webLimit: 750,
         internationalEnabled: true,
-        currentSpent: 64200,
+        currentSpent: 120,
+        cashbackBalanceUsd: 14.50,
+        rewardPoints: 1450,
       ),
     ];
   }
@@ -706,10 +728,16 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
   }
 
   void _showLimitsModal(TranzfaCard card, BankingService bankService) {
-    double daily = card.dailyLimit.clamp(0, 2000000);
-    double monthly = card.monthlyLimit.clamp(0, 5000000);
-    double atm = card.atmLimit.clamp(0, 500000);
-    double web = card.webLimit.clamp(0, 1500000);
+    final isUsd = _isDollarCard(card);
+    final double maxDaily = isUsd ? 5000 : 2000000;
+    final double maxMonthly = isUsd ? 15000 : 5000000;
+    final double maxAtm = isUsd ? 1500 : 500000;
+    final double maxWeb = isUsd ? 5000 : 1500000;
+
+    double daily = card.dailyLimit.clamp(0, maxDaily);
+    double monthly = card.monthlyLimit.clamp(0, maxMonthly);
+    double atm = card.atmLimit.clamp(0, maxAtm);
+    double web = card.webLimit.clamp(0, maxWeb);
 
     showModalBottomSheet(
       context: context,
@@ -763,7 +791,10 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
                           ),
                         ),
                         Text(
-                          _formatWholeNaira(value),
+                          _formatWholeCurrency(
+                            value,
+                            currency: card.fundingCurrency,
+                          ),
                           style: TextStyle(
                             color: t.textAccent,
                             fontSize: 13.5,
@@ -794,9 +825,15 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('₦0', style: TextStyle(color: t.textMuted, fontSize: 10.5)),
                         Text(
-                          _formatCompactAmount(max),
+                          isUsd ? '\$0' : '₦0',
+                          style: TextStyle(color: t.textMuted, fontSize: 10.5),
+                        ),
+                        Text(
+                          _formatCompactAmount(
+                            max,
+                            currency: card.fundingCurrency,
+                          ),
                           style: TextStyle(color: t.textMuted, fontSize: 10.5),
                         ),
                       ],
@@ -1231,6 +1268,12 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
 
                 // 4-Tile Command Dock
                 _buildCommandDock(t, bankService, activeCard),
+                if (activeCard.brand.toUpperCase() == 'VISA' ||
+                    activeCard.isVirtual ||
+                    _isDollarCard(activeCard)) ...[
+                  const SizedBox(height: 16),
+                  _buildDollarCardFundingPanel(t, bankService, activeCard),
+                ],
                 const SizedBox(height: 18),
 
                 // Detailed Spend Limits & Velocity Console
@@ -1362,11 +1405,356 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
     );
   }
 
+  Widget _buildDollarCardFundingPanel(
+    TranzfaTokens t,
+    BankingService bankService,
+    TranzfaCard card,
+  ) {
+    final sources = ['USDC', 'USDT', 'USD', 'NGN'];
+    final activeCurr = card.fundingCurrency.toUpperCase();
+    final activeAcc =
+        bankService.accounts.where((a) => a.code == activeCurr).firstOrNull;
+    final activeBal = activeAcc?.balance ?? 0.0;
+    final balPrefix = activeCurr == 'NGN' ? '₦' : '\$';
+    final rewardsUsd = card.cashbackBalanceUsd > 0
+        ? card.cashbackBalanceUsd
+        : bankService.globalCashbackUsd;
+    final pts = card.rewardPoints > 0
+        ? card.rewardPoints
+        : bankService.globalRewardPoints;
+
+    return TranzfaSurfaceCard(
+      key: const Key('cardsDollarFundingPanel'),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: t.iconBadgeDecoration(radius: 11),
+                child: Icon(Iconsax.wallet_3, color: t.iconColor, size: 17),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Global Dollar Card Funding',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        color: t.textPrimary,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      'Spend USD/USDC anywhere • Earn 2% USD cashback',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: t.textMuted, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                decoration: BoxDecoration(
+                  color: t.jade.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: t.jade.withValues(alpha: 0.4)),
+                ),
+                child: Text(
+                  '\$${rewardsUsd.toStringAsFixed(2)} • $pts pts',
+                  maxLines: 1,
+                  style: TextStyle(
+                    color: t.jade,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: sources.map((code) {
+              final selected = activeCurr == code;
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: GestureDetector(
+                    key: Key('cardFundingPill_$code'),
+                    onTap: () {
+                      if (_isPersistedCard(bankService, card)) {
+                        bankService.updateCardFundingCurrency(card.id, code);
+                      } else {
+                        setState(() => _previewFundingCurrency = code);
+                      }
+                      _showSuccessSnack('Card now funded from $code wallet.');
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      decoration: BoxDecoration(
+                        color: selected ? t.textAccent : t.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: selected ? t.textAccent : t.border,
+                        ),
+                      ),
+                      child: Center(
+                        child: Text(
+                          code,
+                          style: TextStyle(
+                            color: selected
+                                ? (t.isDark ? AppTheme.darkBg : Colors.white)
+                                : t.textPrimary,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Available $activeCurr: $balPrefix${activeBal.toStringAsFixed(2)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: t.textMuted,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton.icon(
+                key: const Key('cardsGlobalSpendBtn'),
+                onPressed: () =>
+                    _showGlobalCardSpendModal(bankService, card, t),
+                icon: const Icon(Iconsax.card_send, size: 15),
+                label: const Text(
+                  'Pay Online',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+                style: ElevatedButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showGlobalCardSpendModal(
+    BankingService bankService,
+    TranzfaCard card,
+    TranzfaTokens t,
+  ) {
+    final merchantCtrl = TextEditingController(text: 'ChatGPT Plus');
+    final amountCtrl = TextEditingController(text: '20');
+    final pinCtrl = TextEditingController();
+    String selectedAsset = card.fundingCurrency.toUpperCase() == 'NGN'
+        ? 'USDC'
+        : card.fundingCurrency.toUpperCase();
+    bool busy = false;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (modalCtx) => TranzfaModalDisposalScope(
+        onDispose: () {
+          merchantCtrl.dispose();
+          amountCtrl.dispose();
+          pinCtrl.dispose();
+        },
+        child: StatefulBuilder(
+          builder: (ctx, setModal) => Container(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              18,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            decoration: BoxDecoration(
+              color: t.card,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(28)),
+              border: Border(top: BorderSide(color: t.border)),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Authorize Dollar Card Spend',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      color: t.textPrimary,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Instant Visa authorization funded from your $selectedAsset wallet with 2% USD cashback.',
+                    style: TextStyle(color: t.textMuted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: ['ChatGPT Plus', 'Netflix', 'AWS Cloud', 'Apple']
+                        .map(
+                          (m) => ActionChip(
+                            label: Text(m, style: const TextStyle(fontSize: 11)),
+                            onPressed: () =>
+                                setModal(() => merchantCtrl.text = m),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: ['USDC', 'USDT', 'USD'].map((code) {
+                      final active = selectedAsset == code;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text(code),
+                          selected: active,
+                          onSelected: (_) =>
+                              setModal(() => selectedAsset = code),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: merchantCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Merchant / Website Name',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: amountCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Spend Amount (USD)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: pinCtrl,
+                    obscureText: true,
+                    maxLength: 4,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: const InputDecoration(
+                      labelText: '4-Digit Transaction PIN',
+                      counterText: '',
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TranzfaPrimaryButton(
+                    label: 'Authorize Global Visa Spend',
+                    isLoading: busy,
+                    onPressed: () async {
+                      final amt = double.tryParse(amountCtrl.text.trim()) ?? 0;
+                      if (merchantCtrl.text.trim().isEmpty || amt <= 0) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Enter merchant and positive amount.'),
+                          ),
+                        );
+                        return;
+                      }
+                      final nav = Navigator.of(context);
+                      final messenger = ScaffoldMessenger.of(context);
+                      setModal(() => busy = true);
+                      final res = await bankService.authorizeGlobalCardSpend(
+                        merchantName: merchantCtrl.text.trim(),
+                        amountUsd: amt,
+                        fundingAsset: selectedAsset,
+                        cardId: card.id,
+                        pin: pinCtrl.text.trim(),
+                      );
+                      if (!mounted) return;
+                      setModal(() => busy = false);
+                      if (res['success'] == true) {
+                        nav.pop();
+                        final cashback =
+                            (res['cashbackEarned'] as num?)?.toDouble() ??
+                                (amt * 0.02);
+                        nav.push(
+                          MaterialPageRoute(
+                            builder: (_) => TransactionReceiptScreen(
+                              recipientName: merchantCtrl.text.trim(),
+                              bankName:
+                                  'Global Visa ($selectedAsset) • +\$${cashback.toStringAsFixed(2)} Cashback',
+                              amount: amt,
+                              currencySymbol: '\$',
+                              transactionRef:
+                                  res['reference']?.toString() ?? 'CRD-TXN',
+                              dateTimeText:
+                                  DateTime.now().toString().substring(0, 16),
+                              transactionFee: '0.00 (2% Cashback)',
+                            ),
+                          ),
+                        );
+                      } else {
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              res['message']?.toString() ??
+                                  'Global Visa authorization failed.',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildSpendLimitsConsole(
     TranzfaTokens t,
     BankingService bankService,
     TranzfaCard card,
   ) {
+    final isUsd = _isDollarCard(card);
+    final curr = card.fundingCurrency;
     final safeMonthly = card.monthlyLimit <= 0 ? 1.0 : card.monthlyLimit;
     final usedRatio = (card.currentSpent / safeMonthly).clamp(0.0, 1.0);
     final usedPercent = (usedRatio * 100).toStringAsFixed(1);
@@ -1484,7 +1872,10 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              _formatWholeNaira(card.currentSpent),
+                              _formatWholeCurrency(
+                                card.currentSpent,
+                                currency: curr,
+                              ),
                               style: TextStyle(
                                 fontFamily: 'Inter',
                                 color: t.textPrimary,
@@ -1516,7 +1907,7 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.centerRight,
                             child: Text(
-                              _formatWholeNaira(remaining),
+                              _formatWholeCurrency(remaining, currency: curr),
                               style: TextStyle(
                                 fontFamily: 'Inter',
                                 color: t.jade,
@@ -1538,7 +1929,7 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
                   children: [
                     Expanded(
                       child: Text(
-                        '$usedPercent% of ${_formatCompactAmount(card.monthlyLimit)} used',
+                        '$usedPercent% of ${_formatCompactAmount(card.monthlyLimit, currency: curr)} used',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1579,9 +1970,10 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
                   t: t,
                   icon: Iconsax.calendar_1,
                   label: 'Daily Spend',
-                  value: _formatCompactAmount(card.dailyLimit),
+                  value: _formatCompactAmount(card.dailyLimit, currency: curr),
                   subLabel: '24h combined cap',
-                  progress: (card.dailyLimit / 2000000).clamp(0.08, 1.0),
+                  progress: (card.dailyLimit / (isUsd ? 5000 : 2000000))
+                      .clamp(0.08, 1.0),
                   active: true,
                 ),
               ),
@@ -1591,9 +1983,10 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
                   t: t,
                   icon: Iconsax.chart_2,
                   label: 'Monthly Cap',
-                  value: _formatCompactAmount(card.monthlyLimit),
+                  value: _formatCompactAmount(card.monthlyLimit, currency: curr),
                   subLabel: 'Rolling cycle ceiling',
-                  progress: (card.monthlyLimit / 5000000).clamp(0.1, 1.0),
+                  progress: (card.monthlyLimit / (isUsd ? 15000 : 5000000))
+                      .clamp(0.1, 1.0),
                   active: true,
                 ),
               ),
@@ -1608,11 +2001,12 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
                   icon: Iconsax.money_recive,
                   label: 'ATM Withdrawal',
                   value: card.atmEnabled
-                      ? _formatCompactAmount(card.atmLimit)
+                      ? _formatCompactAmount(card.atmLimit, currency: curr)
                       : 'Blocked',
                   subLabel: card.atmEnabled ? 'Daily cash limit' : 'Channel off',
                   progress: card.atmEnabled
-                      ? (card.atmLimit / 500000).clamp(0.08, 1.0)
+                      ? (card.atmLimit / (isUsd ? 1500 : 500000))
+                          .clamp(0.08, 1.0)
                       : 0.04,
                   active: card.atmEnabled,
                 ),
@@ -1624,11 +2018,13 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
                   icon: Iconsax.global,
                   label: 'Online & Web',
                   value: card.webEnabled
-                      ? _formatCompactAmount(card.webLimit)
+                      ? _formatCompactAmount(card.webLimit, currency: curr)
                       : 'Blocked',
-                  subLabel: card.webEnabled ? 'Per-day e-commerce' : 'Channel off',
+                  subLabel:
+                      card.webEnabled ? 'Per-day e-commerce' : 'Channel off',
                   progress: card.webEnabled
-                      ? (card.webLimit / 1500000).clamp(0.08, 1.0)
+                      ? (card.webLimit / (isUsd ? 5000 : 1500000))
+                          .clamp(0.08, 1.0)
                       : 0.04,
                   active: card.webEnabled,
                 ),
@@ -1653,52 +2049,82 @@ class _CardsScreenState extends State<CardsScreen> with WidgetsBindingObserver {
             children: [
               _presetButton(
                 t: t,
-                label: 'Starter ₦200K',
-                selected: card.dailyLimit == 200000,
+                label: isUsd ? 'Starter \$500' : 'Starter ₦200K',
+                selected: isUsd
+                    ? card.dailyLimit <= 500
+                    : card.dailyLimit == 200000,
                 onTap: () {
+                  final d = isUsd ? 500.0 : 200000.0;
+                  final m = isUsd ? 1500.0 : 1000000.0;
+                  final a = isUsd ? 0.0 : 50000.0;
+                  final w = isUsd ? 500.0 : 150000.0;
                   _applyCardLimits(
                     bankService,
                     card,
-                    daily: 200000,
-                    monthly: 1000000,
-                    atm: 50000,
-                    web: 150000,
+                    daily: d,
+                    monthly: m,
+                    atm: a,
+                    web: w,
                   );
-                  _showSuccessSnack('Applied Starter cap preset (₦200K/day)');
+                  _showSuccessSnack(
+                    isUsd
+                        ? 'Applied Starter cap preset (\$500/day)'
+                        : 'Applied Starter cap preset (₦200K/day)',
+                  );
                 },
               ),
               const SizedBox(width: 8),
               _presetButton(
                 t: t,
-                label: 'Balanced ₦500K',
-                selected: card.dailyLimit == 500000,
+                label: isUsd ? 'Balanced \$1K' : 'Balanced ₦500K',
+                selected: isUsd
+                    ? card.dailyLimit == 1000
+                    : card.dailyLimit == 500000,
                 onTap: () {
+                  final d = isUsd ? 1000.0 : 500000.0;
+                  final m = isUsd ? 2500.0 : 2000000.0;
+                  final a = isUsd ? 0.0 : 150000.0;
+                  final w = isUsd ? 750.0 : 300000.0;
                   _applyCardLimits(
                     bankService,
                     card,
-                    daily: 500000,
-                    monthly: 2000000,
-                    atm: 150000,
-                    web: 300000,
+                    daily: d,
+                    monthly: m,
+                    atm: a,
+                    web: w,
                   );
-                  _showSuccessSnack('Applied Balanced cap preset (₦500K/day)');
+                  _showSuccessSnack(
+                    isUsd
+                        ? 'Applied Balanced cap preset (\$1K/day)'
+                        : 'Applied Balanced cap preset (₦500K/day)',
+                  );
                 },
               ),
               const SizedBox(width: 8),
               _presetButton(
                 t: t,
-                label: 'Executive ₦1M',
-                selected: card.dailyLimit >= 1000000,
+                label: isUsd ? 'Executive \$2.5K' : 'Executive ₦1M',
+                selected: isUsd
+                    ? card.dailyLimit >= 2500
+                    : card.dailyLimit >= 1000000,
                 onTap: () {
+                  final d = isUsd ? 2500.0 : 1000000.0;
+                  final m = isUsd ? 10000.0 : 3500000.0;
+                  final a = isUsd ? 0.0 : 250000.0;
+                  final w = isUsd ? 2000.0 : 800000.0;
                   _applyCardLimits(
                     bankService,
                     card,
-                    daily: 1000000,
-                    monthly: 3500000,
-                    atm: 250000,
-                    web: 800000,
+                    daily: d,
+                    monthly: m,
+                    atm: a,
+                    web: w,
                   );
-                  _showSuccessSnack('Applied Executive cap preset (₦1M/day)');
+                  _showSuccessSnack(
+                    isUsd
+                        ? 'Applied Executive cap preset (\$2.5K/day)'
+                        : 'Applied Executive cap preset (₦1M/day)',
+                  );
                 },
               ),
             ],

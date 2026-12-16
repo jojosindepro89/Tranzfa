@@ -19,4 +19,6 @@ public class GlobalCardSpendRequest {
     private double amount;
 
     private String fundingAsset;
+
+    private String pin;
 }

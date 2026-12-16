@@ -13,6 +13,8 @@ import io.tranzfa.core.auth.service.PinService;
 import io.tranzfa.core.config.GlobalProperties;
 import io.tranzfa.core.global.dto.FxConvertRequest;
 import io.tranzfa.core.global.dto.FxQuoteRequest;
+import io.tranzfa.core.global.dto.GlobalCardSpendRequest;
+import io.tranzfa.core.global.dto.GlobalOfframpRequest;
 import io.tranzfa.core.global.dto.GlobalTransferRequest;
 import io.tranzfa.core.global.model.entity.CryptoDepositAddress;
 import io.tranzfa.core.global.model.entity.FxQuote;
@@ -194,5 +196,66 @@ class GlobalFinanceServiceTest {
         Map<String, Object> addr = service.getOrCreateDepositAddress(customer, "USDC", "solana");
         assertThat(addr.get("success")).isEqualTo(true);
         assertThat(addr.get("address").toString()).hasSizeGreaterThanOrEqualTo(32);
+    }
+
+    @Test
+    @DisplayName("Should execute 1-tap USDC to Nigerian Bank off-ramp and authorize USD/USDC global card spend with cashback")
+    void shouldExecuteOfframpAndGlobalCardSpendWithCashback() {
+        Account usdcAccount = Account.builder()
+                .customer(customer)
+                .accountNumber("USDC-4455667788")
+                .currency("USDC")
+                .accountType(AccountType.WALLET)
+                .status(AccountStatus.ACTIVE)
+                .availableBalance(20_000L) // $200.00
+                .ledgerBalance(20_000L)
+                .build();
+        usdcAccount.setId(23L);
+
+        when(pinService.isPinSet(identity)).thenReturn(true);
+        when(pinService.verifyPin(identity, "1234")).thenReturn(true);
+        when(fxRateRepository.findByPairIgnoreCaseAndIsActiveTrue("USDC_NGN"))
+                .thenReturn(Optional.of(FxRate.builder().pair("USDC_NGN").rate(new BigDecimal("1580.00")).build()));
+        when(accountRepository.findFirstByCustomerIdAndCurrencyOrderByIdAsc(10L, "USDC"))
+                .thenReturn(Optional.of(usdcAccount));
+        when(accountRepository.findByIdWithLock(23L)).thenReturn(Optional.of(usdcAccount));
+        when(accountRepository.findFirstByCustomerIdAndCurrencyOrderByIdAsc(10L, "NGN"))
+                .thenReturn(Optional.of(ngnAccount));
+        when(bankTransactionRepository.save(any(BankTransaction.class))).thenAnswer(inv -> {
+            BankTransaction tx = inv.getArgument(0);
+            tx.setId(601L);
+            return tx;
+        });
+
+        Map<String, Object> offrampRes = service.executeNairaOfframp(customer, GlobalOfframpRequest.builder()
+                .sourceAsset("USDC")
+                .amount(50.0)
+                .pin("1234")
+                .settlementTarget("BANK")
+                .destinationBankCode("058")
+                .destinationBankName("Guaranty Trust Bank (GTBank)")
+                .destinationAccountNumber("0123456789")
+                .destinationAccountName("Zainab Bello")
+                .build());
+
+        assertThat(offrampRes.get("success")).isEqualTo(true);
+        assertThat(offrampRes.get("reference").toString()).startsWith("OFR-");
+        assertThat(offrampRes.get("settlementTarget")).isEqualTo("BANK");
+        assertThat(offrampRes.get("destinationCurrency")).isEqualTo("NGN");
+        assertThat(usdcAccount.getAvailableBalance()).isEqualTo(15_000L); // $150.00 remaining
+        verify(fxSwapRepository).save(any(FxSwap.class));
+
+        Map<String, Object> spendRes = service.authorizeCardSpend(customer, GlobalCardSpendRequest.builder()
+                .merchantName("Cloudflare Pro")
+                .amount(25.0)
+                .fundingAsset("USDC")
+                .pin("1234")
+                .build());
+
+        assertThat(spendRes.get("success")).isEqualTo(true);
+        assertThat(spendRes.get("reference").toString()).startsWith("CRD-");
+        assertThat(spendRes.get("cashbackEarned")).isEqualTo(0.50); // 2% of $25
+        assertThat(spendRes.get("rewardPoints")).isEqualTo(250L);
+        assertThat(usdcAccount.getAvailableBalance()).isEqualTo(12_500L); // $125.00 remaining
     }
 }
