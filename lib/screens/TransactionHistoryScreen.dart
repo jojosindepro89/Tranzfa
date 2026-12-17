@@ -56,12 +56,19 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             'All',
             'Transfer',
             'Credit',
+            'Invoice',
+            'Bills',
             'Airtime',
             'Data',
             'Electricity',
             'Cardless',
+            'Savings',
+            'Gov & Tax',
+            'Global Cash-Out',
+            'Stablecoin',
+            'Global Card',
             'FX Swap',
-            'Tranzfa Grow',
+            'Global',
           ];
 
     showModalBottomSheet(
@@ -126,10 +133,13 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     }).toList();
 
     final double totalOutflow = filtered
-        .where((tx) => !tx.isIncome)
+        .where((tx) =>
+            !tx.isIncome &&
+            tx.currencyCode == 'NGN' &&
+            !(tx.category == 'Invoice' && tx.status == TransactionStatus.pending))
         .fold(0.0, (sum, tx) => sum + tx.amount);
     final double totalInflow = filtered
-        .where((tx) => tx.isIncome)
+        .where((tx) => tx.isIncome && tx.currencyCode == 'NGN')
         .fold(0.0, (sum, tx) => sum + tx.amount);
 
     final Map<String, List<TransactionItem>> grouped = {};
@@ -473,6 +483,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   }
 
   Widget _buildTransactionRow(TranzfaTokens t, TransactionItem tx) {
+    final isInvoicePending =
+        tx.category == 'Invoice' && tx.status == TransactionStatus.pending;
     final isPending = tx.status == TransactionStatus.pending;
     final isDeclined = tx.status == TransactionStatus.declined;
     final timeStr =
@@ -484,12 +496,15 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             recipientName: tx.recipientName,
             bankName: tx.recipientTagOrIban,
             amount: tx.amount,
+            currencySymbol: tx.currencySymbol,
             transactionRef: tx.id,
             dateTimeText: timeStr,
-            transactionFee: '₦10.75',
+            transactionFee: '${tx.currencySymbol}0.00',
             statusText: isDeclined
                 ? 'Declined'
-                : (isPending ? 'Held for Review' : 'Successful'),
+                : (isInvoicePending
+                    ? 'Invoice Issued'
+                    : (isPending ? 'Held for Review' : 'Successful')),
           ),
         ),
       ),
@@ -529,12 +544,14 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             ),
             const SizedBox(width: 10),
             Text(
-              '${tx.isIncome ? '+' : '−'}₦${_formatNaira(tx.amount)}',
+              '${isInvoicePending ? '' : (tx.isIncome ? '+' : '−')}${tx.currencySymbol}${_formatNaira(tx.amount)}',
               style: TextStyle(
                 fontFamily: 'Inter',
                 color: isDeclined
                     ? t.crimson
-                    : (tx.isIncome ? t.jade : t.textAccent),
+                    : (isInvoicePending
+                        ? t.textAccent
+                        : (tx.isIncome ? t.jade : t.textAccent)),
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
               ),

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:tranzfa_bank/models/BankingModels.dart';
 import 'package:tranzfa_bank/screens/CardsScreen.dart';
+import 'package:tranzfa_bank/screens/DashboardScreen.dart';
 import 'package:tranzfa_bank/screens/LifestyleCollectionsScreen.dart';
 import 'package:tranzfa_bank/screens/SelfServiceScreens.dart';
 import 'package:tranzfa_bank/screens/SupportCenterScreen.dart';
@@ -130,5 +132,52 @@ void main() {
     expect(spendRes['success'], isTrue);
     expect(spendRes['cashbackEarned'], 0.40);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Home Recent activity shows 10M balance, invoices, bills, and crypto sends cleanly at 344dp', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(344, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final bank = BankingService()..login('Joseph Bassey', 'demo@tranzfa.ng');
+    expect(bank.ngnAccounts.first.balance, 10000000.0);
+
+    bank.addInvoice(TranzfaInvoice(
+      id: 'inv_t1',
+      invoiceNumber: 'TZF-INV-909',
+      customerName: 'Apex Logistics',
+      customerContact: 'billing@apex.ng',
+      summary: 'Design Retainer',
+      items: const [],
+      totalAmount: 75000,
+      dueDateText: 'Net 7 Days',
+      status: 'PENDING',
+      createdAt: DateTime.now(),
+      paymentLink: 'https://pay.tranzfa.ng/inv/TZF-INV-909',
+    ));
+
+    await bank.executeVtuPayment(
+      title: 'MTN Airtime',
+      subtitle: '08031234567',
+      amount: 1500,
+      currencyCode: 'NGN',
+      category: 'Airtime',
+    );
+
+    await bank.executeStablecoinWithdrawal(
+      asset: 'USDC',
+      network: 'solana',
+      walletAddress: '9xTranzfaSolUSDC8vQmP3L7zRkDemoAddress42',
+      amount: 40,
+    );
+
+    await tester.pumpWidget(_wrapWithBanking(const DashboardScreen(), service: bank));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Invoice Created • TZF-INV-909'), findsOneWidget);
+    expect(find.textContaining('MTN Airtime'), findsOneWidget);
+    expect(find.textContaining('On-Chain Send (USDC)'), findsOneWidget);
+    // Invoices should never trigger the held transfer fraud banner
+    expect(find.textContaining('is pending review'), findsNothing);
   });
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:iconsax/iconsax.dart';
@@ -44,6 +45,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _promptPinSetupIfNeeded();
+      if (!mounted) return;
+      final bankService = Provider.of<BankingService>(context, listen: false);
+      if (!bankService.isDemoSession && ApiService.hasLiveSession) {
+        unawaited(bankService.refreshProfileFromServer());
+        unawaited(bankService.refreshTransactions());
+      }
     });
   }
 
@@ -118,11 +125,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final firstName = bankService.userFirstName.trim().isNotEmpty
         ? bankService.userFirstName.trim()
         : 'there';
-    final nairaTransactions = bankService.transactions
-        .where((tx) => tx.currencyCode == 'NGN')
-        .toList();
-    final pendingTxList = nairaTransactions
-        .where((tx) => tx.status == TransactionStatus.pending)
+    final allTransactions = bankService.transactions;
+    final pendingTxList = allTransactions
+        .where((tx) =>
+            tx.status == TransactionStatus.pending &&
+            tx.category != 'Invoice' &&
+            tx.currencyCode == 'NGN')
         .toList();
 
     return Scaffold(
@@ -790,9 +798,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
                 TranzfaSurfaceCard(
                   padding: const EdgeInsets.all(14),
-                  child: nairaTransactions.isEmpty
+                  child: allTransactions.isEmpty
                       ? Text(
-                          'Your Naira transfers, invoices, and bill activity will appear here.',
+                          'Your transfers, bills, invoices, and crypto activity will appear here.',
                           style: TextStyle(
                             fontFamily: 'Inter',
                             color: t.textMuted,
@@ -800,13 +808,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                         )
                       : Column(
-                          children: nairaTransactions.take(5).map((tx) {
+                          children: allTransactions.take(6).map((tx) {
+                            final isInvoicePending =
+                                tx.category == 'Invoice' &&
+                                tx.status == TransactionStatus.pending;
                             final isPending =
                                 tx.status == TransactionStatus.pending;
                             final isIncome = tx.isIncome;
-                            final amountColor = isPending
-                                ? t.amber
-                                : (isIncome ? t.jade : t.crimson);
+                            final amountColor = isInvoicePending
+                                ? t.textAccent
+                                : (isPending
+                                    ? t.amber
+                                    : (isIncome ? t.jade : t.crimson));
+                            final timeLabel =
+                                '${tx.timestamp.hour.toString().padLeft(2, '0')}:${tx.timestamp.minute.toString().padLeft(2, '0')}';
 
                             return InkWell(
                               borderRadius: BorderRadius.circular(12),
@@ -815,14 +830,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   builder: (_) => TransactionReceiptScreen(
                                     transactionRef: tx.id,
                                     amount: tx.amount,
-                                    currencySymbol: '₦',
+                                    currencySymbol: tx.currencySymbol,
                                     recipientName: tx.recipientName,
                                     bankName: tx.recipientTagOrIban,
-                                    dateTimeText: 'Recent',
-                                    transactionFee: '₦0.00',
-                                    statusText: isPending
-                                        ? 'Held for Review'
-                                        : 'Successful',
+                                    dateTimeText: timeLabel,
+                                    transactionFee: '${tx.currencySymbol}0.00',
+                                    statusText: isInvoicePending
+                                        ? 'Invoice Issued'
+                                        : (isPending
+                                            ? 'Pending Review'
+                                            : 'Successful'),
                                   ),
                                 ),
                               ),
@@ -843,7 +860,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                         size: 18,
                                         color: isIncome
                                             ? t.jade
-                                            : t.iconColor,
+                                            : (isInvoicePending
+                                                ? t.textAccent
+                                                : t.iconColor),
                                       ),
                                     ),
                                     const SizedBox(width: 12),
@@ -865,14 +884,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            isPending
-                                                ? '${tx.recipientTagOrIban} · Pending review'
-                                                : tx.recipientTagOrIban,
+                                            isInvoicePending
+                                                ? '${tx.recipientTagOrIban} · Issued'
+                                                : (isPending
+                                                    ? '${tx.recipientTagOrIban} · Pending'
+                                                    : '${tx.category} • ${tx.recipientTagOrIban}'),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
                                               fontFamily: 'Inter',
-                                              color: isPending
+                                              color: isPending && !isInvoicePending
                                                   ? t.amber
                                                   : t.textMuted,
                                               fontSize: 11,
@@ -883,7 +904,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     ),
                                     const SizedBox(width: 10),
                                     Text(
-                                      '${isIncome ? '+' : '−'} ₦${_formatAmount(tx.amount)}',
+                                      '${isInvoicePending ? '' : (isIncome ? '+ ' : '− ')}${tx.currencySymbol}${_formatAmount(tx.amount)}',
                                       style: TextStyle(
                                         fontFamily: 'Inter',
                                         color: amountColor,

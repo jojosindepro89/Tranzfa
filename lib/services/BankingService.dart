@@ -91,8 +91,161 @@ class BankingService extends ChangeNotifier {
     notifyListeners();
   }
 
+  String _symbolForCurrency(String currencyCode) {
+    switch (currencyCode.toUpperCase()) {
+      case 'USD':
+      case 'USDC':
+      case 'USDT':
+      case 'USDE':
+        return '\$';
+      case 'EUR':
+        return '€';
+      case 'GBP':
+        return '£';
+      default:
+        return '₦';
+    }
+  }
+
+  void _prependTransaction({
+    required String id,
+    required String title,
+    required String subtitle,
+    required double amount,
+    required String currencyCode,
+    required bool isIncome,
+    required RailType rail,
+    required TransactionStatus status,
+    required String speedMetric,
+    required String category,
+    String? accountId,
+    DateTime? timestamp,
+  }) {
+    _transactions.removeWhere((t) => t.id == id);
+    _transactions.insert(
+      0,
+      TransactionItem(
+        id: id,
+        recipientName: title,
+        recipientTagOrIban: subtitle,
+        amount: amount,
+        currencyCode: currencyCode.toUpperCase(),
+        currencySymbol: _symbolForCurrency(currencyCode),
+        timestamp: timestamp ?? DateTime.now(),
+        isIncome: isIncome,
+        rail: rail,
+        status: status,
+        speedMetric: speedMetric,
+        category: category,
+        accountId: accountId ?? (_accounts.isNotEmpty ? _accounts.first.id : 'accNgnSavings'),
+      ),
+    );
+  }
+
+  Future<void> refreshProfileFromServer() async {
+    if (_isDemoSession || !ApiService.hasLiveSession) return;
+    final profile = await ApiService.fetchCurrentProfile();
+    if (profile != null) {
+      applyServerProfile(profile);
+    }
+  }
+
+  Future<void> refreshTransactions() async {
+    if (_isDemoSession || !ApiService.hasLiveSession) return;
+    final rawList = await ApiService.fetchTransactions();
+    if (rawList.isEmpty) return;
+
+    final parsed = <TransactionItem>[];
+    for (final m in rawList) {
+      final ref = (m['reference'] ?? m['id'] ?? '').toString();
+      if (ref.isEmpty) continue;
+      final currency = (m['currency'] ?? 'NGN').toString().toUpperCase();
+      final type = (m['type'] ?? 'DEBIT').toString().toUpperCase();
+      final rawStatus = (m['status'] ?? 'COMPLETED').toString().toUpperCase();
+      final rawCat = (m['category'] ?? 'TRANSFER').toString().toUpperCase();
+      final title = (m['title'] ?? m['recipientName'] ?? 'Transaction').toString();
+      final subtitle = [
+        m['recipientBankName']?.toString(),
+        m['recipientAccount']?.toString(),
+        m['narration']?.toString(),
+      ].where((s) => s != null && s.trim().isNotEmpty).take(2).join(' • ');
+
+      final status = switch (rawStatus) {
+        'PENDING' || 'PROCESSING' || 'HELD_FOR_REVIEW' => TransactionStatus.pending,
+        'FAILED' || 'DECLINED' || 'REVERSED' => TransactionStatus.declined,
+        _ => TransactionStatus.completed,
+      };
+      final category = switch (rawCat) {
+        'INVOICE' => 'Invoice',
+        'BILL_PAYMENT' => 'Bills',
+        'GLOBAL_OFFRAMP' => 'Global Cash-Out',
+        'GLOBAL_TRANSFER' => 'Global',
+        'GLOBAL_CARD_SPEND' => 'Global Card',
+        'STABLECOIN_WITHDRAWAL' => 'Stablecoin',
+        'FX_SWAP' => 'FX Swap',
+        'COLLECTION' => 'Gov & Tax',
+        'SAVINGS' => 'Savings',
+        'CARDLESS' => 'Cardless',
+        _ => type == 'CREDIT' ? 'Credit' : 'Transfer',
+      };
+
+      parsed.add(
+        TransactionItem(
+          id: ref,
+          recipientName: title,
+          recipientTagOrIban: subtitle.isNotEmpty ? subtitle : category,
+          amount: (m['amount'] as num?)?.toDouble() ?? 0.0,
+          currencyCode: currency,
+          currencySymbol: _symbolForCurrency(currency),
+          timestamp: DateTime.tryParse(m['createdOn']?.toString() ?? '')?.toLocal() ??
+              DateTime.now(),
+          isIncome: type == 'CREDIT',
+          rail: currency == 'NGN' ? RailType.interbankNip : RailType.international,
+          status: status,
+          speedMetric: type == 'ACTIVITY' ? 'Recorded' : 'Instant',
+          category: category,
+        ),
+      );
+    }
+
+    final existingServerIds = parsed.map((e) => e.id).toSet();
+    final localOnly = _transactions
+        .where((tx) => !existingServerIds.contains(tx.id) && !tx.id.startsWith('TRX-901'))
+        .toList();
+    _transactions
+      ..clear()
+      ..addAll(parsed)
+      ..addAll(localOnly);
+    _transactions.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    notifyListeners();
+  }
+
   void addInvoice(TranzfaInvoice invoice) {
     _invoices.insert(0, invoice);
+    _prependTransaction(
+      id: invoice.invoiceNumber,
+      title: 'Invoice Created • ${invoice.invoiceNumber}',
+      subtitle: '${invoice.customerName} • Awaiting Payment',
+      amount: invoice.totalAmount,
+      currencyCode: 'NGN',
+      isIncome: false,
+      rail: RailType.intraBank,
+      status: TransactionStatus.pending,
+      speedMetric: 'Invoice',
+      category: 'Invoice',
+    );
+    if (!_isDemoSession && ApiService.hasLiveSession) {
+      unawaited(ApiService.recordServerActivity(
+        reference: invoice.invoiceNumber,
+        title: 'Invoice Created • ${invoice.invoiceNumber}',
+        subtitle: '${invoice.customerName} • Awaiting Payment',
+        category: 'INVOICE',
+        currency: 'NGN',
+        amount: invoice.totalAmount,
+        status: 'PENDING',
+        recipientName: invoice.customerName,
+      ));
+    }
     notifyListeners();
   }
 
@@ -104,26 +257,34 @@ class BankingService extends ChangeNotifier {
     inv.status = 'PAID';
     final ngn = ngnAccounts.first;
     ngn.balance += inv.totalAmount;
-    _transactions.insert(
-      0,
-      TransactionItem(
-        id: 'INV-${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}',
-        recipientName: payerName?.isNotEmpty == true
-            ? '$payerName (${inv.invoiceNumber})'
-            : '${inv.customerName} • ${inv.invoiceNumber}',
-        recipientTagOrIban: 'Instant Invoice Settlement',
-        amount: inv.totalAmount,
-        currencyCode: 'NGN',
-        currencySymbol: '₦',
-        timestamp: DateTime.now(),
-        isIncome: true,
-        rail: RailType.intraBank,
-        status: TransactionStatus.completed,
-        speedMetric: 'Instant Pay',
-        category: 'Invoice',
-        accountId: ngn.id,
-      ),
+    final ref = 'INV-${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}';
+    _prependTransaction(
+      id: ref,
+      title: payerName?.isNotEmpty == true
+          ? '$payerName (${inv.invoiceNumber})'
+          : '${inv.customerName} • ${inv.invoiceNumber}',
+      subtitle: 'Instant Invoice Settlement',
+      amount: inv.totalAmount,
+      currencyCode: 'NGN',
+      isIncome: true,
+      rail: RailType.intraBank,
+      status: TransactionStatus.completed,
+      speedMetric: 'Instant Pay',
+      category: 'Invoice',
+      accountId: ngn.id,
     );
+    if (!_isDemoSession && ApiService.hasLiveSession) {
+      unawaited(ApiService.recordServerActivity(
+        reference: ref,
+        title: 'Invoice Paid • ${inv.invoiceNumber}',
+        subtitle: inv.customerName,
+        category: 'INVOICE',
+        currency: 'NGN',
+        amount: inv.totalAmount,
+        status: 'COMPLETED',
+        recipientName: payerName ?? inv.customerName,
+      ));
+    }
     notifyListeners();
     return true;
   }
@@ -732,6 +893,21 @@ class BankingService extends ChangeNotifier {
           rate: (localEq['rate'] as num?)?.toDouble() ?? 1580.0,
         ),
       );
+      _setAccountBalanceByCode(
+        'USD',
+        (d['usdAccountBalance'] as num?)?.toDouble() ?? 0.0,
+      );
+      _setAccountBalanceByCode(
+        'EUR',
+        (d['eurAccountBalance'] as num?)?.toDouble() ?? 0.0,
+      );
+      _setAccountBalanceByCode(
+        'GBP',
+        (d['gbpAccountBalance'] as num?)?.toDouble() ?? 0.0,
+      );
+      for (final c in _globalDashboard.stablecoins) {
+        _setAccountBalanceByCode(c.code, c.balance);
+      }
       notifyListeners();
     }
   }
@@ -791,13 +967,30 @@ class BankingService extends ChangeNotifier {
     required String pin,
   }) async {
     if (!SecurityService.isValidPinFormat(pin)) return false;
-    if (!_isDemoSession && ApiService.baseUrl.trim().isNotEmpty) {
+    final liveEndpoint = ApiService.baseUrl.trim().isNotEmpty ||
+        ApiService.authBaseUrl.trim().isNotEmpty;
+    if (!_isDemoSession && liveEndpoint) {
       final res = await ApiService.executeFxConversion(
         quoteId: quoteId,
         pin: pin.trim(),
       );
       if (res['success'] == true) {
-        await refreshGlobalDashboard();
+        _prependTransaction(
+          id: res['reference']?.toString() ?? quoteId,
+          title:
+              'FX Convert (${res['sourceCurrency'] ?? 'FX'} → ${res['destinationCurrency'] ?? 'NGN'})',
+          subtitle: 'Completed FX Swap',
+          amount: (res['destinationAmount'] as num?)?.toDouble() ?? 0.0,
+          currencyCode: (res['destinationCurrency'] ?? 'USD').toString(),
+          isIncome: true,
+          rail: RailType.international,
+          status: TransactionStatus.completed,
+          speedMetric: 'Instant FX',
+          category: 'FX Swap',
+        );
+        unawaited(refreshGlobalDashboard());
+        unawaited(refreshTransactions());
+        unawaited(refreshProfileFromServer());
         notifyListeners();
         return true;
       }
@@ -867,7 +1060,9 @@ class BankingService extends ChangeNotifier {
             : 'Incorrect transaction PIN.',
       };
     }
-    if (!_isDemoSession && ApiService.baseUrl.trim().isNotEmpty) {
+    final liveEndpoint = ApiService.baseUrl.trim().isNotEmpty ||
+        ApiService.authBaseUrl.trim().isNotEmpty;
+    if (!_isDemoSession && liveEndpoint) {
       final res = await ApiService.executeGlobalTransfer(
         recipientType: recipientType,
         recipient: safeRecipient,
@@ -878,7 +1073,22 @@ class BankingService extends ChangeNotifier {
         memo: safeMemo,
       );
       if (res['success'] == true) {
-        await refreshGlobalDashboard();
+        _prependTransaction(
+          id: res['reference']?.toString() ??
+              SecurityService.generateIdempotencyKey('GLB').toUpperCase(),
+          title: safeRecipient,
+          subtitle: '$currency Global Wire',
+          amount: amount,
+          currencyCode: currency,
+          isIncome: false,
+          rail: RailType.international,
+          status: TransactionStatus.completed,
+          speedMetric: 'SWIFT / Rail',
+          category: 'Global',
+        );
+        unawaited(refreshGlobalDashboard());
+        unawaited(refreshTransactions());
+        notifyListeners();
       }
       return res;
     }
@@ -965,7 +1175,27 @@ class BankingService extends ChangeNotifier {
         if (cleanTarget == 'WALLET' && ngnCredit > 0 && _accounts.isNotEmpty) {
           _accounts.first.balance += ngnCredit;
         }
-        await refreshGlobalDashboard();
+        _prependTransaction(
+          id: res['reference']?.toString() ?? 'OFR-LIVE',
+          title: cleanTarget == 'WALLET'
+              ? 'Cash Out ($sourceAsset → NGN Wallet)'
+              : (destinationAccountName?.trim().isNotEmpty == true
+                  ? destinationAccountName!.trim()
+                  : destinationBankName ?? 'Nigerian Bank Payout'),
+          subtitle: cleanTarget == 'WALLET'
+              ? 'Tranzfa Naira Wallet'
+              : '${destinationBankName ?? 'Bank'} • ${destinationAccountNumber ?? ''}',
+          amount: ngnCredit > 0 ? ngnCredit : amount,
+          currencyCode: ngnCredit > 0 ? 'NGN' : sourceAsset.toUpperCase(),
+          isIncome: cleanTarget == 'WALLET',
+          rail: RailType.interbankNip,
+          status: TransactionStatus.completed,
+          speedMetric: 'Instant Off-Ramp',
+          category: 'Global Cash-Out',
+        );
+        unawaited(refreshGlobalDashboard());
+        unawaited(refreshTransactions());
+        unawaited(refreshProfileFromServer());
         notifyListeners();
       }
       return res;
@@ -1071,7 +1301,20 @@ class BankingService extends ChangeNotifier {
           _cards[cIdx].cashbackBalanceUsd += cashback;
           _cards[cIdx].rewardPoints += pts;
         }
-        await refreshGlobalDashboard();
+        _prependTransaction(
+          id: res['reference']?.toString() ?? 'CRD-LIVE',
+          title: cleanMerchant,
+          subtitle: 'Global Visa • Funded by $cleanAsset',
+          amount: amountUsd,
+          currencyCode: cleanAsset,
+          isIncome: false,
+          rail: RailType.international,
+          status: TransactionStatus.completed,
+          speedMetric: '+2% Cashback',
+          category: 'Global Card',
+        );
+        unawaited(refreshGlobalDashboard());
+        unawaited(refreshTransactions());
         notifyListeners();
       }
       return res;
@@ -1140,7 +1383,9 @@ class BankingService extends ChangeNotifier {
     required String walletAddress,
     required double amount,
   }) async {
-    if (!_isDemoSession && ApiService.baseUrl.trim().isNotEmpty) {
+    final liveEndpoint = ApiService.baseUrl.trim().isNotEmpty ||
+        ApiService.authBaseUrl.trim().isNotEmpty;
+    if (!_isDemoSession && liveEndpoint) {
       final res = await ApiService.executeStablecoinWithdrawal(
         asset: asset,
         network: network,
@@ -1148,7 +1393,23 @@ class BankingService extends ChangeNotifier {
         amount: amount,
       );
       if (res['success'] == true) {
-        await refreshGlobalDashboard();
+        _prependTransaction(
+          id: res['reference']?.toString() ??
+              'DIG-${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}',
+          title: 'On-Chain Send ($asset)',
+          subtitle:
+              '$network • ${walletAddress.length > 10 ? walletAddress.substring(0, 10) : walletAddress}...',
+          amount: amount,
+          currencyCode: asset,
+          isIncome: false,
+          rail: RailType.international,
+          status: TransactionStatus.completed,
+          speedMetric: network,
+          category: 'Stablecoin',
+        );
+        unawaited(refreshGlobalDashboard());
+        unawaited(refreshTransactions());
+        notifyListeners();
       }
       return res;
     }
@@ -1895,12 +2156,15 @@ class BankingService extends ChangeNotifier {
         accountId: ngnAccounts.first.id,
       ),
     );
-    if ((_isDemoSession || ApiService.baseUrl.trim().isEmpty) &&
-        !ApiService.hasLiveSession &&
-        amount > 0 &&
-        ngnAccounts.first.balance >= amount) {
+    if (amount > 0 && ngnAccounts.first.balance >= amount) {
       ngnAccounts.first.balance -= amount;
       _todaySpentNgn += amount;
+    }
+    if (!_isDemoSession && ApiService.hasLiveSession) {
+      unawaited(Future.wait([
+        refreshProfileFromServer(),
+        refreshTransactions(),
+      ]));
     }
     notifyListeners();
   }
@@ -2028,7 +2292,7 @@ class BankingService extends ChangeNotifier {
         name: 'Savings Account',
         symbol: '₦',
         flag: '🇳🇬',
-        balance: 485000.0,
+        balance: 10000000.0,
         type: AccountType.savings,
         accountNumber: '2048591823',
         routingOrIban: 'Code 090286 • Tier ${_currentKycTier.index + 1}',
@@ -2298,10 +2562,8 @@ class BankingService extends ChangeNotifier {
       );
     }
 
-    if (!_isDemoSession &&
-        ApiService.authBaseUrl.trim().isNotEmpty &&
-        rail != RailType.ownAccount) {
-      return executeNipInterbankTransfer(
+    if (!_isDemoSession && rail != RailType.ownAccount) {
+      final res = await executeNipInterbankTransfer(
         accountNumber: accountNumber,
         bankCode: bankCode,
         bankName: bankName,
@@ -2310,18 +2572,45 @@ class BankingService extends ChangeNotifier {
         narration: narration,
         transactionPin: transactionPin,
       );
-    }
-
-    if (!_isDemoSession) {
-      return executeNipInterbankTransfer(
-        accountNumber: accountNumber,
-        bankCode: bankCode,
-        bankName: bankName,
-        recipientName: recipientName,
-        amount: amount,
-        narration: narration,
-        transactionPin: transactionPin,
-      );
+      final normalized = res.status.toUpperCase();
+      final accepted = res.success ||
+          const {
+            'PENDING',
+            'PROCESSING',
+            'ACCEPTED',
+            'HELD_FOR_REVIEW',
+          }.contains(normalized);
+      if (accepted) {
+        final ngn = ngnAccounts.first;
+        if (ngn.balance >= amount + res.fee) {
+          ngn.balance -= (amount + res.fee);
+          _todaySpentNgn += amount;
+        }
+        _prependTransaction(
+          id: res.reference.isNotEmpty
+              ? res.reference
+              : SecurityService.generateIdempotencyKey('TRZ').toUpperCase(),
+          title: recipientName,
+          subtitle: '$bankName • $accountNumber',
+          amount: amount,
+          currencyCode: 'NGN',
+          isIncome: false,
+          rail: rail,
+          status: const {'PENDING', 'PROCESSING', 'HELD_FOR_REVIEW'}
+                  .contains(normalized)
+              ? TransactionStatus.pending
+              : TransactionStatus.completed,
+          speedMetric: 'Instant',
+          category: 'Transfer',
+          accountId: ngn.id,
+        );
+        unawaited(Future.wait([
+          refreshProfileFromServer(),
+          refreshTransactions(),
+        ]));
+        notifyListeners();
+      }
+      return res;
     }
 
     final src = _accounts.firstWhere(
@@ -2442,6 +2731,16 @@ class BankingService extends ChangeNotifier {
     required String currencyCode,
     required String category,
   }) async {
-    return false;
+    if (!amount.isFinite || amount <= 0) return false;
+    final ref = 'VTU-${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}';
+    recordBillPayment(
+      id: ref,
+      title: title,
+      subtitle: subtitle,
+      amount: amount,
+      category: category,
+      currencySymbol: _symbolForCurrency(currencyCode),
+    );
+    return true;
   }
 }

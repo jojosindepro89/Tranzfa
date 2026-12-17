@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'package:http/http.dart' as http;
 import 'ApiService.dart';
 import 'SecurityService.dart';
 
@@ -168,7 +167,7 @@ class CoreBankingService {
 
     try {
       final token = _effectiveToken;
-      final response = await http.post(
+      final response = await ApiService.httpClient.post(
         Uri.parse('$configuredUrl/api/v1/transfers/name-enquiry'),
         headers: {
           'Content-Type': 'application/json',
@@ -270,7 +269,7 @@ class CoreBankingService {
         headers['X-Transaction-Pin'] = cleanPin;
       }
 
-      final response = await http.post(
+      final response = await ApiService.httpClient.post(
         Uri.parse('$configuredUrl/api/v1/transfers'),
         headers: headers,
         body: jsonEncode({

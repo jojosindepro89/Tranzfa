@@ -195,7 +195,7 @@ class VtuService {
 
   static String? get lastPackageError => _lastPackageError;
 
-  static http.Client get _client => httpClient ?? http.Client();
+  static http.Client get _client => httpClient ?? ApiService.httpClient;
 
   /// Configure VTU.ng API settings at runtime in debug builds (never release).
   static void configureVtuForDebug({

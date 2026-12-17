@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -86,6 +87,7 @@ class _LoginScreenState extends State<LoginScreen> {
       }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(ApiService.warmUpBackend());
       _maybeAutoPromptBiometrics();
     });
   }
@@ -239,30 +241,26 @@ class _LoginScreenState extends State<LoginScreen> {
         : email;
     final bankService = Provider.of<BankingService>(context, listen: false);
     bankService.login(name, email);
-    final profile = await ApiService.fetchCurrentProfile();
-    if (!mounted) return;
-    if (profile != null) bankService.applyServerProfile(profile);
+    if (userMap != null) {
+      bankService.applyServerProfile(userMap);
+    }
 
-    final bool? resolvedPinSet = (profile != null &&
-            (profile.containsKey('isPinSet') || profile.containsKey('pinSet')))
-        ? (profile['isPinSet'] ?? profile['pinSet']) == true
-        : (userMap != null &&
-                (userMap.containsKey('isPinSet') || userMap.containsKey('pinSet')))
-            ? (userMap['isPinSet'] ?? userMap['pinSet']) == true
-            : (bankService.isPinSet ? true : null);
+    final bool? resolvedPinSet = (userMap != null &&
+            (userMap.containsKey('isPinSet') || userMap.containsKey('pinSet')))
+        ? (userMap['isPinSet'] ?? userMap['pinSet']) == true
+        : (bankService.isPinSet ? true : null);
 
+    bool canBio = false;
     if (_rememberCredentials) {
-      final canBio = await BiometricService.canAuthenticate();
+      canBio = await BiometricService.canAuthenticate();
       await bankService.rememberAuthenticatedAccount(
         identifier: email.isNotEmpty ? email : identifier,
-        fullName: bankService.userFullName.isNotEmpty ? bankService.userFullName : name,
+        fullName:
+            bankService.userFullName.isNotEmpty ? bankService.userFullName : name,
         password: plainPassword,
         biometricsEnabled: canBio || bankService.biometricsEnabled,
         isPinSet: resolvedPinSet,
       );
-      if (canBio && ApiService.hasLiveSession) {
-        await ApiService.registerDevicePasskey();
-      }
     } else {
       await bankService.forgetSavedAccount();
     }
@@ -270,13 +268,38 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
 
     ApiService.listenForPushTokenRefreshes();
-    PushNotificationService.getToken().then((token) {
-      if (token != null) ApiService.registerPushToken(token);
-    });
+    unawaited(_syncAfterLogin(
+      bankService: bankService,
+      rememberCredentials: _rememberCredentials,
+      canBio: canBio,
+    ));
+
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const DashboardScreen()),
       (_) => false,
     );
+  }
+
+  Future<void> _syncAfterLogin({
+    required BankingService bankService,
+    required bool rememberCredentials,
+    required bool canBio,
+  }) async {
+    if (!ApiService.hasLiveSession) return;
+    final tasks = <Future<void>>[
+      bankService.refreshProfileFromServer(),
+      bankService.refreshTransactions(),
+      bankService.refreshGlobalDashboard(),
+      PushNotificationService.getToken().then((pushToken) async {
+        if (pushToken != null) {
+          await ApiService.registerPushToken(pushToken);
+        }
+      }),
+    ];
+    if (rememberCredentials && canBio) {
+      tasks.add(ApiService.registerDevicePasskey().then((_) {}));
+    }
+    await Future.wait(tasks);
   }
 
   // FACTOR 2: 6-DIGIT OTP VERIFICATION MODAL SHEET
@@ -783,18 +806,21 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     setState(() => _isLoading = true);
-    var res = await ApiService.loginWithBiometricPasskey(
-      identifier: identifier,
-    );
+    Map<String, dynamic> res;
     String? usedSavedPassword;
-    if (res['success'] != true &&
-        SecureVaultService.hasSavedPassword &&
+    final hasMatchingSavedPassword = SecureVaultService.hasSavedPassword &&
         identifier.toLowerCase() ==
-            SecureVaultService.savedIdentifier.trim().toLowerCase()) {
+            SecureVaultService.savedIdentifier.trim().toLowerCase();
+
+    if (hasMatchingSavedPassword) {
       usedSavedPassword = SecureVaultService.savedPassword;
       res = await ApiService.loginFactor1(
         email: identifier,
         password: usedSavedPassword,
+      );
+    } else {
+      res = await ApiService.loginWithBiometricPasskey(
+        identifier: identifier,
       );
     }
     if (!mounted) return;

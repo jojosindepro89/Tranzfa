@@ -18,9 +18,42 @@ class ApiService {
     defaultValue: String.fromEnvironment('API_BASE_URL'),
   );
 
+  static final http.Client httpClient = http.Client();
   static String? _jwtToken;
   static String? _refreshToken;
   static String? get jwtToken => _jwtToken;
+
+  static bool hasFreshAccessToken({
+    Duration minRemaining = const Duration(seconds: 90),
+  }) {
+    final token = _jwtToken?.trim();
+    if (token == null || token.isEmpty) return false;
+    try {
+      final parts = token.split('.');
+      if (parts.length < 2) return false;
+      final normalized = base64Url.normalize(parts[1]);
+      final payload = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+      if (payload is! Map<String, dynamic>) return false;
+      final expSeconds = (payload['exp'] as num?)?.toInt();
+      if (expSeconds == null) return false;
+      final expiry = DateTime.fromMillisecondsSinceEpoch(expSeconds * 1000);
+      return expiry.isAfter(DateTime.now().add(minRemaining));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> warmUpBackend() async {
+    final rawUrl = _effectiveServiceBaseUrl;
+    if (rawUrl.isEmpty || !SecurityService.isAllowedEndpointUri(rawUrl)) {
+      return;
+    }
+    try {
+      await httpClient
+          .get(Uri.parse('$rawUrl/actuator/health'))
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {}
+  }
   static void clearSession() {
     _jwtToken = null;
     _refreshToken = null;
@@ -36,7 +69,7 @@ class ApiService {
     final refreshToken = _refreshToken;
     if (_jwtToken != null && authBaseUrl.trim().isNotEmpty) {
       try {
-        await http.post(
+        await httpClient.post(
           Uri.parse('$authBaseUrl/api/v1/auth/logout'),
           headers: {
             ..._getHeaders(),
@@ -53,7 +86,7 @@ class ApiService {
   static Future<Map<String, dynamic>?> fetchCurrentProfile() async {
     if (_jwtToken == null || authBaseUrl.trim().isEmpty) return null;
     try {
-      final response = await http.get(
+      final response = await httpClient.get(
         Uri.parse('$authBaseUrl/api/v1/auth/me'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 10));
@@ -67,7 +100,7 @@ class ApiService {
   static Future<List<Map<String, dynamic>>> fetchNotifications() async {
     if (_jwtToken == null || authBaseUrl.trim().isEmpty) return [];
     try {
-      final response = await http.get(
+      final response = await httpClient.get(
         Uri.parse('$authBaseUrl/api/v1/notifications'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 10));
@@ -83,7 +116,7 @@ class ApiService {
   static Future<bool> markNotificationRead(int id) async {
     if (_jwtToken == null || authBaseUrl.trim().isEmpty) return false;
     try {
-      final response = await http.patch(
+      final response = await httpClient.patch(
         Uri.parse('$authBaseUrl/api/v1/notifications/$id/read'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 10));
@@ -96,7 +129,7 @@ class ApiService {
   static Future<bool> markAllNotificationsRead() async {
     if (_jwtToken == null || authBaseUrl.trim().isEmpty) return false;
     try {
-      final response = await http.patch(
+      final response = await httpClient.patch(
         Uri.parse('$authBaseUrl/api/v1/notifications/read-all'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 10));
@@ -114,7 +147,7 @@ class ApiService {
         TargetPlatform.android => 'android',
         _ => 'other',
       };
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/notifications/devices'),
         headers: _getHeaders(),
         body: jsonEncode({'token': token, 'platform': platform, 'deviceId': _deviceId}),
@@ -128,7 +161,7 @@ class ApiService {
   static Future<void> unregisterPushToken(String token) async {
     if (_jwtToken == null || authBaseUrl.trim().isEmpty) return;
     try {
-      await http.delete(
+      await httpClient.delete(
         Uri.parse('$authBaseUrl/api/v1/notifications/devices'),
         headers: _getHeaders(),
         body: jsonEncode({'token': token, 'platform': 'unknown', 'deviceId': _deviceId}),
@@ -139,7 +172,7 @@ class ApiService {
   static Future<bool?> getMarketingOptIn() async {
     if (_jwtToken == null || authBaseUrl.trim().isEmpty) return null;
     try {
-      final response = await http.get(
+      final response = await httpClient.get(
         Uri.parse('$authBaseUrl/api/v1/notifications/devices/marketing-consent'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 10));
@@ -153,7 +186,7 @@ class ApiService {
   static Future<bool> setMarketingOptIn(bool enabled) async {
     if (_jwtToken == null || authBaseUrl.trim().isEmpty) return false;
     try {
-      final response = await http.patch(
+      final response = await httpClient.patch(
         Uri.parse('$authBaseUrl/api/v1/notifications/devices/marketing-consent'),
         headers: _getHeaders(),
         body: jsonEncode({'marketingOptIn': enabled}),
@@ -299,7 +332,7 @@ class ApiService {
       final encodedBody = jsonEncode(payload);
       final response = await (testAuthPostOverride != null
               ? testAuthPostOverride!(uri, headers, encodedBody)
-              : http.post(uri, headers: headers, body: encodedBody))
+              : httpClient.post(uri, headers: headers, body: encodedBody))
           .timeout(_authTimeout);
       if (!successStatusCodes.contains(response.statusCode)) {
         return _httpErrorResult(response, actionPrefix);
@@ -564,7 +597,7 @@ class ApiService {
       return false;
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/auth/refresh-token'),
         headers: _getHeaders(),
         body: jsonEncode({'refreshToken': token}),
@@ -610,7 +643,7 @@ class ApiService {
       return {'success': false, 'message': 'Authenticated card server session is required.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$baseUrl/api/v1/cards/issue'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -637,7 +670,7 @@ class ApiService {
   static Future<Map<String, dynamic>> fetchGlobalDashboard() async {
     if (!_hasValidLegacyServiceEndpoint) return {};
     try {
-      final response = await http.get(
+      final response = await httpClient.get(
         Uri.parse('$_effectiveServiceBaseUrl/api/global/dashboard'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 6));
@@ -653,7 +686,7 @@ class ApiService {
   static Future<Map<String, dynamic>> fetchGlobalUsdAccount() async {
     if (!_hasValidLegacyServiceEndpoint) return {};
     try {
-      final response = await http.get(
+      final response = await httpClient.get(
         Uri.parse('$_effectiveServiceBaseUrl/api/global/account'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 6));
@@ -669,7 +702,7 @@ class ApiService {
   static Future<Map<String, dynamic>> fetchGlobalAssetsAndNetworks() async {
     if (!_hasValidLegacyServiceEndpoint) return {};
     try {
-      final response = await http.get(
+      final response = await httpClient.get(
         Uri.parse('$_effectiveServiceBaseUrl/api/global/assets'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 6));
@@ -691,7 +724,7 @@ class ApiService {
       return {'success': false, 'message': 'Authenticated server session is required.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$_effectiveServiceBaseUrl/api/global/quote'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -714,7 +747,7 @@ class ApiService {
       return {'success': false, 'message': 'Authenticated session and valid PIN are required.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$_effectiveServiceBaseUrl/api/global/convert'),
         headers: _getHeaders(),
         body: jsonEncode({'quoteId': quoteId, 'pin': pin}),
@@ -738,7 +771,7 @@ class ApiService {
       return {'success': false, 'message': 'Authenticated server session is required.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$_effectiveServiceBaseUrl/api/global/transfer'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -765,7 +798,7 @@ class ApiService {
       return {'success': false, 'message': 'Authenticated server session is required.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$_effectiveServiceBaseUrl/api/global/deposit/address'),
         headers: _getHeaders(),
         body: jsonEncode({'asset': asset, 'network': network}),
@@ -786,7 +819,7 @@ class ApiService {
       return {'success': false, 'message': 'Authenticated server session is required.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$_effectiveServiceBaseUrl/api/global/withdraw'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -816,7 +849,7 @@ class ApiService {
       return {'success': false, 'message': 'Authenticated session and valid PIN are required.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$_effectiveServiceBaseUrl/api/v1/global/offramp'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -848,7 +881,7 @@ class ApiService {
       return {'success': false, 'message': 'Authenticated server session is required.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$_effectiveServiceBaseUrl/api/global/cards/spend'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -879,7 +912,7 @@ class ApiService {
       return {'success': false, 'message': 'Sign in and connect to the Tranzfa server to use the assistant.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/ai/chat'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -904,7 +937,7 @@ class ApiService {
   static Future<bool?> getAiAccountDataConsent() async {
     if (_jwtToken == null || authBaseUrl.trim().isEmpty) return null;
     try {
-      final response = await http.get(
+      final response = await httpClient.get(
         Uri.parse('$authBaseUrl/api/v1/ai/data-consent'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 10));
@@ -940,12 +973,12 @@ class ApiService {
     try {
       final uri = Uri.parse('$targetBase/api/v1/ai/insights');
       final response = accountContext != null
-          ? await http.post(
+          ? await httpClient.post(
               uri,
               headers: _getHeaders(),
               body: jsonEncode(accountContext),
             ).timeout(const Duration(seconds: 15))
-          : await http.get(
+          : await httpClient.get(
               uri,
               headers: _getHeaders(),
             ).timeout(const Duration(seconds: 15));
@@ -1033,7 +1066,7 @@ class ApiService {
       return null;
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/ai/speak'),
         headers: _getHeaders(),
         body: jsonEncode({'text': text}),
@@ -1179,7 +1212,7 @@ class ApiService {
       final encodedBody = jsonEncode({'pin': pin, 'confirmPin': confirmPin});
       final response = await (testAuthPostOverride != null
               ? testAuthPostOverride!(uri, headers, encodedBody)
-              : http.post(uri, headers: headers, body: encodedBody))
+              : httpClient.post(uri, headers: headers, body: encodedBody))
           .timeout(_authTimeout);
       final body = _decodeObject(response.body);
       if (response.statusCode == 200) {
@@ -1237,7 +1270,7 @@ class ApiService {
       return {'success': false, 'message': 'Signed-in session is required.'};
     }
     try {
-      final response = await http.patch(
+      final response = await httpClient.patch(
         Uri.parse('$authBaseUrl/api/v1/auth/profile'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -1265,7 +1298,7 @@ class ApiService {
       return {'success': false, 'message': 'Signed-in session is required.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/accounts/open'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -1304,7 +1337,7 @@ class ApiService {
         }
       }
 
-      final challengeRes = await http.post(
+      final challengeRes = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/auth/passkey/register-challenge'),
         headers: _getHeaders(),
       ).timeout(_authTimeout);
@@ -1317,7 +1350,7 @@ class ApiService {
 
       String credId = SecureVaultService.credentialId;
       for (int attempt = 0; attempt < 2; attempt++) {
-        final registerRes = await http.post(
+        final registerRes = await httpClient.post(
           Uri.parse('$authBaseUrl/api/v1/auth/passkey/register'),
           headers: _getHeaders(),
           body: jsonEncode({
@@ -1355,7 +1388,7 @@ class ApiService {
   static Future<List<Map<String, dynamic>>> listPasskeyDevices() async {
     if (!hasAuthBackend || _jwtToken == null) return const [];
     try {
-      final res = await http.get(
+      final res = await httpClient.get(
         Uri.parse('$authBaseUrl/api/v1/auth/passkey/devices'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 10));
@@ -1379,7 +1412,7 @@ class ApiService {
     const actionPrefix = 'Biometric passkey sign-in failed.';
     try {
       final cleanId = identifier.trim();
-      final chalRes = await http.post(
+      final chalRes = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/auth/passkey/login-challenge?identifier=${Uri.encodeQueryComponent(cleanId)}'),
         headers: _getHeaders(),
       ).timeout(_authTimeout);
@@ -1390,7 +1423,7 @@ class ApiService {
       final chalData = _responseData(chalBody);
       final challenge = chalData['challenge']?.toString() ?? '';
       final credId = SecureVaultService.credentialId;
-      final loginRes = await http.post(
+      final loginRes = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/auth/login'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -1455,7 +1488,7 @@ class ApiService {
       return {'valid': true, 'customerName': 'Demo Payer ($reference)'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/collections/validate'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -1488,7 +1521,7 @@ class ApiService {
     }
     final idem = idempotencyKey ?? SecurityService.generateIdempotencyKey('COL');
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/collections/pay'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -1516,7 +1549,7 @@ class ApiService {
   static Future<List<Map<String, dynamic>>> fetchCollectionHistory() async {
     if (!hasLiveSession) return const [];
     try {
-      final response = await http.get(
+      final response = await httpClient.get(
         Uri.parse('$authBaseUrl/api/v1/collections/history'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 10));
@@ -1543,7 +1576,7 @@ class ApiService {
       return {'success': false, 'message': 'Sign in to log a server dispute ticket.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/disputes'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -1569,7 +1602,7 @@ class ApiService {
   static Future<List<Map<String, dynamic>>> listDisputeTickets() async {
     if (!hasLiveSession) return const [];
     try {
-      final response = await http.get(
+      final response = await httpClient.get(
         Uri.parse('$authBaseUrl/api/v1/disputes'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 10));
@@ -1592,7 +1625,7 @@ class ApiService {
       return {'success': false, 'message': 'Sign in to send support ticket.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/support/tickets'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -1617,7 +1650,7 @@ class ApiService {
   static Future<List<Map<String, dynamic>>> listSupportTickets() async {
     if (!hasLiveSession) return const [];
     try {
-      final response = await http.get(
+      final response = await httpClient.get(
         Uri.parse('$authBaseUrl/api/v1/support/tickets'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 10));
@@ -1636,7 +1669,7 @@ class ApiService {
   }) async {
     if (!hasLiveSession) return {};
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/support/calls/start'),
         headers: _getHeaders(),
         body: jsonEncode({'queueName': queueName, 'channel': channel}),
@@ -1656,7 +1689,7 @@ class ApiService {
   }) async {
     if (!hasLiveSession || callReference.trim().isEmpty) return;
     try {
-      await http.patch(
+      await httpClient.patch(
         Uri.parse('$authBaseUrl/api/v1/support/calls/${Uri.encodeComponent(callReference)}/end'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -1675,7 +1708,7 @@ class ApiService {
       return {'success': false, 'message': 'Sign in to schedule an agent callback.'};
     }
     try {
-      final response = await http.post(
+      final response = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/support/calls/callback'),
         headers: _getHeaders(),
         body: jsonEncode({
@@ -1696,7 +1729,7 @@ class ApiService {
   static Future<Map<String, dynamic>> getPushDeliveryStatus() async {
     if (!hasLiveSession) return {};
     try {
-      final res = await http.get(
+      final res = await httpClient.get(
         Uri.parse('$authBaseUrl/api/v1/notifications/devices/status'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 6));
@@ -1710,7 +1743,7 @@ class ApiService {
   static Future<Map<String, dynamic>> sendTestPushNotification() async {
     if (!hasLiveSession) return {};
     try {
-      final res = await http.post(
+      final res = await httpClient.post(
         Uri.parse('$authBaseUrl/api/v1/notifications/devices/test'),
         headers: _getHeaders(),
       ).timeout(const Duration(seconds: 8));
@@ -1719,6 +1752,58 @@ class ApiService {
       }
     } catch (_) {}
     return {};
+  }
+
+  // ------------------------------------------------------------------
+  // 12. UNIFIED TRANSACTIONS & ACTIVITY FEED (/api/v1/transactions)
+  // ------------------------------------------------------------------
+  static Future<List<Map<String, dynamic>>> fetchTransactions() async {
+    if (!_hasValidLegacyServiceEndpoint) return const [];
+    try {
+      final response = await httpClient.get(
+        Uri.parse('$_effectiveServiceBaseUrl/api/v1/transactions'),
+        headers: _getHeaders(),
+      ).timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200) {
+        final decoded = _tryDecodeObject(response.body);
+        final list = decoded?['transactions'];
+        if (list is List) {
+          return list.whereType<Map<String, dynamic>>().toList();
+        }
+      }
+    } catch (_) {
+      if (kDebugMode) debugPrint('ApiService fetchTransactions failed.');
+    }
+    return const [];
+  }
+
+  static Future<void> recordServerActivity({
+    required String reference,
+    required String title,
+    String subtitle = '',
+    String category = 'INVOICE',
+    String currency = 'NGN',
+    double amount = 0.0,
+    String status = 'PENDING',
+    String recipientName = '',
+  }) async {
+    if (!_hasValidLegacyServiceEndpoint) return;
+    try {
+      await httpClient.post(
+        Uri.parse('$_effectiveServiceBaseUrl/api/v1/transactions/activity'),
+        headers: _getHeaders(),
+        body: jsonEncode({
+          'reference': reference,
+          'title': title,
+          'subtitle': subtitle,
+          'category': category,
+          'currency': currency,
+          'amount': amount,
+          'status': status,
+          'recipientName': recipientName,
+        }),
+      ).timeout(const Duration(seconds: 6));
+    } catch (_) {}
   }
 }
 

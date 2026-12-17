@@ -15,6 +15,7 @@ import 'widgets/TranzfaUi.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SecureVaultService.initialize();
+  unawaited(ApiService.warmUpBackend());
   await PushNotificationService.initialize();
   runApp(
     MultiProvider(
@@ -239,11 +240,23 @@ class _BiometricResumeGuardState extends State<_BiometricResumeGuard>
 
     if (verified) {
       if (!bankService.isDemoSession && ApiService.hasAuthBackend) {
+        if (ApiService.hasFreshAccessToken()) {
+          if (!mounted) return;
+          setState(() => _isUnlocking = false);
+          bankService.unlockResumedSession();
+          unawaited(ApiService.refreshSession().then((ok) {
+            if (ok) unawaited(bankService.refreshTransactions());
+          }));
+          return;
+        }
         await ApiService.refreshSession();
       }
       if (!mounted) return;
       setState(() => _isUnlocking = false);
       bankService.unlockResumedSession();
+      if (!bankService.isDemoSession && ApiService.hasLiveSession) {
+        unawaited(bankService.refreshTransactions());
+      }
     } else {
       setState(() {
         _isUnlocking = false;
